@@ -1,0 +1,40 @@
+cabal-version: 3.0
+name: ashbell
+version: 1.0.0
+build-type: Simple
+synopsis: A short RPG at the floodgate
+data-files: assets/*.wav, assets/*.bmp, assets/*.png, assets/*.ico
+extra-source-files: DESIGN.md, cbits/pixelcast.h, tools/compose.py
+
+common settings
+  default-language: GHC2021
+  ghc-options: -Wall
+  build-depends: base >=4.18 && <5
+
+library
+  import: settings
+  hs-source-dirs: src
+  exposed-modules: Draw, Battle, Journey
+  c-sources: cbits/window.c, cbits/art.c, cbits/sound.c, cbits/plates.c, cbits/depth.c
+  extra-libraries: user32, gdi32, winmm, msimg32, windowscodecs, ole32, uuid
+
+executable ashbell
+  import: settings
+  main-is: Main.hs
+  hs-source-dirs: app
+  other-modules: Paths_ashbell, Screen
+  autogen-modules: Paths_ashbell
+  build-depends: ashbell, directory, filepath
+  ghc-options: -O2 -optl-mwindows
+
+test-suite journey-tests
+  import: settings
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Spec.hs
+  other-modules: BattleSpec
+  build-depends: ashbell
+
+
+
+
