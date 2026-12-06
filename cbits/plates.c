@@ -8,8 +8,10 @@
 
 extern HDC canvas;
 typedef struct { HDC dc; HBITMAP bitmap; int w,h; } Picture;
-static Picture portraits[3], views[12];
-static Picture fieldCast[3], battleCast[3];
+/* Portrait sheets: 0=ren_mizuki(2), 1=leila(1), 2=companions(2), 3=siblings(2), 4=kfv(3) */
+static Picture portraits[5], views[12];
+/* Chibi sheets: 0=cast_rm(2), 1=leila(1), 2=cast2(2), 3=cast(2), 4=cast_kfv(3) */
+static Picture fieldCast[5], battleCast[5];
 static IWICImagingFactory *factory;
 static HDC sceneryCache;
 static HDC panoCache[12];
@@ -42,49 +44,71 @@ static int load(Picture *p,const wchar_t *dir,const wchar_t *name){
     if(decoder)IWICBitmapDecoder_Release(decoder);
     return p->dc!=NULL;
 }
+
 int art_load(const wchar_t *dir){
     HRESULT init=CoInitializeEx(NULL,COINIT_APARTMENTTHREADED);
     if(FAILED(init) && init!=RPC_E_CHANGED_MODE)return 0;
     if(FAILED(CoCreateInstance(&CLSID_WICImagingFactory,NULL,CLSCTX_INPROC_SERVER,
             &IID_IWICImagingFactory,(void**)&factory)))return 0;
-    int count=load(&portraits[0],dir,L"siblings.png");
-    count+=load(&portraits[1],dir,L"companions.png");
-    count+=load(&portraits[2],dir,L"leila-portrait.png");
-    count+=load(&fieldCast[0],dir,L"cast-field.png");
-    count+=load(&fieldCast[1],dir,L"cast2-field.png");
-    count+=load(&fieldCast[2],dir,L"leila-field.png");
-    count+=load(&battleCast[0],dir,L"cast-battle.png");
-    count+=load(&battleCast[1],dir,L"cast2-battle.png");
-    count+=load(&battleCast[2],dir,L"leila-battle.png");
+    int count=0;
+    const wchar_t *pNames[]={
+        L"ren_mizuki_portraits.png", L"leila-portrait.png",
+        L"companions.png", L"siblings.png", L"kfv_portraits.png"
+    };
+    const wchar_t *fNames[]={
+        L"cast_rm-field.png", L"leila-field.png",
+        L"cast2-field.png", L"cast-field.png", L"cast_kfv-field.png"
+    };
+    const wchar_t *bNames[]={
+        L"cast_rm-battle.png", L"leila-battle.png",
+        L"cast2-battle.png", L"cast-battle.png", L"cast_kfv-battle.png"
+    };
+    for(int i=0;i<5;i++){
+        count+=load(&portraits[i],dir,pNames[i]);
+        count+=load(&fieldCast[i],dir,fNames[i]);
+        count+=load(&battleCast[i],dir,bNames[i]);
+    }
     const wchar_t *names[]={
         L"title.bmp",          /* 0 */
-        L"town_ashbell.bmp",   /* 1: Ashbell Free City */
-        L"levee.bmp",          /* 2: Ashbell Levee */
-        L"pier.bmp",           /* 3: Mistria Pier */
-        L"field_highland.bmp", /* 4: Mistria Highland */
-        L"market.bmp",         /* 5: Galva Sunken Market */
-        L"town_solaris.bmp",   /* 6: Solaris Sun-Oasis City */
-        L"cloister.bmp",       /* 7: Solaris Star Cloister */
-        L"gate.bmp",           /* 8: Galva Floodgate */
-        L"field_sanctum.bmp",  /* 9: Abyssal Seven-Bells Sanctum */
-        L"dawn.bmp",           /* 10: Epilogue */
-        L"worldmap.bmp"        /* 11: Azure Ring World Map */
+        L"town_ashbell.bmp",   /* 1 */
+        L"levee.bmp",          /* 2 */
+        L"pier.bmp",           /* 3 */
+        L"field_highland.bmp", /* 4 */
+        L"market.bmp",         /* 5 */
+        L"town_solaris.bmp",   /* 6 */
+        L"cloister.bmp",       /* 7 */
+        L"gate.bmp",           /* 8 */
+        L"field_sanctum.bmp",  /* 9 */
+        L"dawn.bmp",           /* 10 */
+        L"worldmap.bmp"        /* 11 */
     };
     for(int i=0;i<12;i++)count+=load(&views[i],dir,names[i]);
     return count;
 }
 
-/* Expressive chibi animation for 5 heroes:
-   who: 0=Akari, 1=Nagi, 2=Suzu, 3=Genji, 4=Leila */
+/* Map HeroId (0..7) -> (bank 0..4, localIndex 0..2, bankCount 1..3) */
+static void heroSheetMap(int who,int *bank,int *local,int *count){
+    switch(who){
+    case 0: *bank=0; *local=0; *count=2; break; /* Ren */
+    case 1: *bank=0; *local=1; *count=2; break; /* Mizuki */
+    case 2: *bank=1; *local=0; *count=1; break; /* Celes */
+    case 3: *bank=2; *local=1; *count=2; break; /* Gald */
+    case 4: *bank=3; *local=0; *count=2; break; /* Lize */
+    case 5: *bank=4; *local=0; *count=3; break; /* Kain */
+    case 6: *bank=4; *local=1; *count=3; break; /* Fiona */
+    default:*bank=4; *local=2; *count=3; break; /* Vargas */
+    }
+}
+
 int art_chibi_alpha(int who,int x,int y,int scale,int pose,int frame,int alpha){
     int size=abs(scale);
-    if(who<0 || who>4 || alpha<=0)return 0;
-    int bank=who/2, localWho=who%2;
+    if(who<0 || who>7 || alpha<=0)return 0;
+    int bank=0, localWho=0, cnt=1;
+    heroSheetMap(who,&bank,&localWho,&cnt);
     Picture *sheet=size<100?&fieldCast[bank]:&battleCast[bank];
     if(!sheet->dc)return 0;
     int cell=sheet->w/8;
-    int expectedRows = (bank==2) ? 2 : 4;
-    if(sheet->h!=expectedRows*cell || cell<=0)return 0;
+    if(sheet->h!=cnt*2*cell || cell<=0)return 0;
 
     static const int gait[]={1,2,3,0};
     int index=0, lift=0, squashW=0, squashH=0, shiftX=0;
@@ -195,9 +219,6 @@ static HDC getPanorama(int id){
     return dc;
 }
 
-/* Scene mapping:
-   0: title, 1..9: wide scrolling towns & fields, 10: dawn, 11: worldmap
-   12..20: battle views for regions 1..9 */
 int art_plate(int scene,int cameraX,int cameraY){
     int id=0;
     if(scene>=0 && scene<=11) id=scene;
@@ -219,7 +240,6 @@ int art_plate(int scene,int cameraX,int cameraY){
     HDC target=sceneryCache?sceneryCache:canvas;
 
     if(scene==11){
-        /* World Map: crisp full 960x540 */
         if(!sceneryCache || cachedScene!=scene){
             SetStretchBltMode(target,HALFTONE);
             StretchBlt(target,0,0,960,540,p->dc,0,0,p->w,p->h,SRCCOPY);
@@ -272,20 +292,23 @@ int art_plate(int scene,int cameraX,int cameraY){
 }
 
 void art_portrait(int who,int x,int y,int width,int opacity,int faceOnly){
-    if(who<0 || who>4) return;
-    Picture *p=&portraits[who/2];
+    if(who<0 || who>7) return;
+    int bank=0, local=0, cnt=1;
+    heroSheetMap(who,&bank,&local,&cnt);
+    Picture *p=&portraits[bank];
     if(!p->dc)return;
-    int isSingle = (who==4);
-    int local = isSingle ? 0 : (who%2);
-    int cell = isSingle ? p->w : (p->w/2);
+    int cell=p->w/cnt;
     int sx=cell*local, sy=0, sw=cell, sh=p->h;
     if(faceOnly){
         sw=cell*48/100; sh=sw;
-        if(who==0){ sx+=cell*31/100; sy=p->h*12/100; }
-        else if(who==1){ sx+=cell*21/100; sy=p->h*12/100; }
-        else if(who==2){ sx+=cell*26/100; sy=p->h*9/100; }
-        else if(who==3){ sx+=cell*32/100; sy=p->h*8/100; }
-        else { sx+=cell*24/100; sy=p->h*6/100; }
+        if(who==0){ sx+=cell*26/100; sy=p->h*5/100; }       /* Ren */
+        else if(who==1){ sx+=cell*22/100; sy=p->h*13/100; } /* Mizuki */
+        else if(who==2){ sx+=cell*24/100; sy=p->h*6/100; }  /* Celes */
+        else if(who==3){ sx+=cell*32/100; sy=p->h*8/100; }  /* Gald */
+        else if(who==4){ sx+=cell*31/100; sy=p->h*12/100; } /* Lize */
+        else if(who==5){ sx+=cell*24/100; sy=p->h*8/100; }  /* Kain */
+        else if(who==6){ sx+=cell*26/100; sy=p->h*12/100; } /* Fiona */
+        else { sx+=cell*28/100; sy=p->h*10/100; }           /* Vargas */
     }
     BLENDFUNCTION blend={AC_SRC_OVER,0,(BYTE)opacity,AC_SRC_ALPHA};
     AlphaBlend(canvas,x,y,width,width*sh/sw,p->dc,sx,sy,sw,sh,blend);

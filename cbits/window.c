@@ -26,6 +26,7 @@ static unsigned keymask(WPARAM key) {
     case VK_TAB: case 'C': case 'I': return 128;
     case VK_SHIFT: return 256;
     case 'Q': case 'F': return 512;
+    case 'T': return 1024;
     default: return 0;
     }
 }
@@ -66,7 +67,7 @@ int game_open(void) {
     wc.hbrBackground=(HBRUSH)GetStockObject(BLACK_BRUSH);
     if(!RegisterClassW(&wc)) return 0;
     RECT r={0,0,960,540}; AdjustWindowRect(&r,WS_OVERLAPPEDWINDOW,FALSE);
-    window=CreateWindowW(wc.lpszClassName,L"蒼鐘戦記  |  SEVEN BELLS SAGA",WS_OVERLAPPEDWINDOW,
+    window=CreateWindowW(wc.lpszClassName,L"蒼鐘のイストリア  |  ASHEN RING CHRONICLES",WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,NULL,NULL,inst,NULL);
     if(!window) return 0;
     HDC screen=GetDC(window); canvas=CreateCompatibleDC(screen);

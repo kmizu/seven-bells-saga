@@ -34,11 +34,11 @@ main = do
   let beside = takeDirectory exe </> "assets"
   portable <- doesFileExist (beside </> "field.wav")
   sounds <- if portable then pure beside else takeDirectory <$> getDataFileName ("assets" </> "field.wav")
-  dir <- getXdgDirectory XdgData "SevenBellsSaga"
-  let save = dir </> "saga.sav"
+  dir <- getXdgDirectory XdgData "AshenRingChronicles"
+  let save = dir </> "historia.sav"
   saved <- catch (readMaybe <$> readFile' save) (\(_ :: IOException) -> pure Nothing)
   opened <- openWindow
-  when (opened == 0) (fail "Could not create Seven Bells Saga game window")
+  when (opened == 0) (fail "Could not create Ashen Ring Chronicles game window")
   withCWString (sounds </> "ashbell.ico") setIcon
   _ <- withCWString sounds loadArt
   loop sounds save "" (initial saved)
@@ -64,7 +64,7 @@ loop sounds save previous w = do
     let next = if focused /= 0 then step held keys w else w
         music = if focused /= 0 then track next else ""
     when (sceneTitle next /= sceneTitle w) $
-      withCWString ("蒼鐘戦記　｜　" ++ sceneTitle next) setCaption
+      withCWString ("蒼鐘のイストリア　｜　" ++ sceneTitle next) setCaption
     when (music /= previous) $ do
       _ <- withCWString (if null music then "" else sounds </> music) playFile
       pure ()
@@ -74,7 +74,7 @@ loop sounds save previous w = do
         Nothing -> pure ()
     when (focused /= 0 && not (muted next)) $ case phase next of
       Fight _ b | battleCue b /= 0 -> playCue (fromIntegral (battleCue b))
-      _ | has keys 16 || has keys 128 || has keys 512 -> playCue 6
+      _ | has keys 16 || has keys 128 || has keys 512 || has keys 1024 -> playCue 6
       _ -> pure ()
     render next
     present
@@ -92,16 +92,17 @@ sceneTitle :: World -> String
 sceneTitle w = case phase w of
   Title           -> "タイトル"
   Chapter loc _   -> let (nat, n, _, _) = placeInfo loc in nat ++ " " ++ n
-  WorldMap _      -> "蒼環大陸 ワールドマップ"
+  WorldMap _      -> "アルカディア大陸 ワールドマップ"
   Shop _          -> "鍛冶屋"
-  Menu _          -> "冒険の記録・陣形"
-  Talk Epilogue _ -> "凱旋"
+  Menu {}         -> "8人編成・陣形・記録"
+  Skit {}         -> "スキット"
+  Talk Epilogue _ -> "帰還"
   Talk _ _        -> "物語"
   Walk            -> let (_, n, _, _) = placeInfo (place (route w)) in n
-  Fight 9 _       -> "最終決戦・灰鐘の番人"
+  Fight 9 _       -> "最終決戦・帝国重装審問官"
   Fight 1 _       -> "第一の蒼鐘・潮呑みの主"
-  Fight 2 _       -> "第二の蒼鐘・鎖巻きの鉄衛"
+  Fight 2 _       -> "第二の蒼鐘・帝国鉄衛機兵"
   Fight 3 _       -> "第三の蒼鐘・星鐘の鎖霊"
   Fight _ _       -> "交戦"
   Fallen _        -> "再戦"
-  Credits         -> "蒼海へ響く七つの鐘"
+  Credits         -> "蒼鐘のイストリア"

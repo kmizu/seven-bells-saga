@@ -8,31 +8,32 @@ import Data.Bits ((.&.))
 import Data.List (find, nub)
 
 data Place
-  = AshbellTown      -- 西：灰鐘自由市・広場（街）
-  | AshbellLevee     -- 西：灰鐘・河岸の堤道（街道）
-  | MistriaPier      -- 北：翠霧公国・霧の古桟橋（港町・スズ加入）
-  | MistriaHighland  -- 北：翠霧公国・高原街道（第一の蒼鐘ボス）
-  | GalvaMarket      -- 東：鉄鎖国ガルヴァ・沈み市場（市場町・ゲンジ加入）
+  = AshbellTown      -- 西：灰鐘自由市（何でも屋《銀星堂》の拠点・リゼ加入）
+  | AshbellLevee     -- 西：灰鐘・河岸の海道
+  | MistriaPier      -- 北：翠霧の公国・古桟橋（カイン離反＆加入）
+  | MistriaHighland  -- 北：翠霧の高原街道（第一の蒼鐘ボス）
+  | GalvaMarket      -- 東：鉄鎖国ガルヴァ・沈み市場（ガルド＆バルガス加入）
   | GalvaGate        -- 東：ガルヴァ大水門（第二の蒼鐘ボス）
-  | SolarisCity      -- 南：白砂の学術都市ソラリス（砂漠都市・レイラ加入）
+  | SolarisCity      -- 南：白砂の学術都市ソラリス（フィオナ加入）
   | SolarisCloister  -- 南：ソラリス・星鐘回廊（第三の蒼鐘ボス）
-  | AbyssalSanctum   -- 中央：深淵の七鐘聖域（最終決戦地）
+  | AbyssalSanctum   -- 中央：深淵の七鐘聖域（帝国審問官・最終決戦）
   deriving (Eq, Ord, Read, Show, Enum, Bounded)
 
 data Route = Route
-  { place      :: Place
-  , px         :: Int
-  , py         :: Int
-  , party      :: [HeroId]
-  , formation  :: Formation
-  , learned    :: [Move]
-  , beaten     :: [Int]
-  , bells      :: [Int]        -- 1=Mistria, 2=Galva, 3=Solaris
-  , lights     :: [Place]
-  , relics     :: [Place]
-  , visited    :: [Place]
-  , crowns     :: Int
-  , weaponTier :: Int          -- 0..3 blacksmith upgrade tier
+  { place        :: Place
+  , px           :: Int
+  , py           :: Int
+  , party        :: [HeroId]     -- First 4 = Active Battle Party, Rest = Reserve (up to 8!)
+  , formation    :: Formation
+  , learned      :: [Move]
+  , beaten       :: [Int]
+  , bells        :: [Int]        -- 1=Mistria, 2=Galva, 3=Solaris
+  , lights       :: [Place]
+  , relics       :: [Place]
+  , visited      :: [Place]
+  , seenSkits    :: [Int]        -- IDs of watched Tales-style Skits
+  , crowns       :: Int
+  , weaponTier   :: Int          -- 0..3 blacksmith upgrade tier
   } deriving (Eq, Read, Show)
 
 data Story
@@ -42,23 +43,36 @@ data Story
   | InnStory
   | LampStory Place
   | RelicStory Place
-  | SuzuJoin
-  | GenjiJoin
-  | LeilaJoin
+  | RecruitHero HeroId
   | BeforeBoss Int
   | AfterBoss Int
   | SanctumUnlock
   | Epilogue
   deriving (Eq, Show)
 
+data SkitLine = SkitLine
+  { skSpeaker :: HeroId
+  , skLine1   :: String
+  , skLine2   :: String
+  } deriving (Eq, Show)
+
+data SkitDef = SkitDef
+  { skId      :: Int
+  , skTitle   :: String
+  , skCast    :: [HeroId]        -- Up to 4 portraits displayed in the Tales-style skit box
+  , skCond    :: Route -> Bool
+  , skLines   :: [SkitLine]
+  }
+
 data Phase
   = Title
-  | Chapter Place Int       -- Region title card
-  | WorldMap Int            -- Interactive Azure Ring Continent World Map!
+  | Chapter Place Int            -- Region title card
+  | WorldMap Int                 -- Interactive Continental World Map
   | Walk
-  | Shop Int                -- Town Blacksmith / Weapon Forging menu
-  | Menu Int                -- Party / Formation / World Lore / Quest menu
+  | Shop Int                     -- Blacksmith / Weapon Forging
+  | Menu Int Int (Maybe Int)     -- tab (0=Formation, 1=PartySwap), cursor, selectedSwapIdx
   | Talk Story Int
+  | Skit Int Int                 -- skitId, lineIdx
   | Fight Int Battle
   | Fallen Int
   | Credits
@@ -81,7 +95,7 @@ data Page = Page String String String
 
 data Symbol = Symbol
   { ident :: Int
-  , sKind :: Int      -- 0..5 -> actor 5..10
+  , sKind :: Int      -- 0..5 -> actor 8..13
   , sx    :: Int
   , sy    :: Int
   , sBoss :: Bool
@@ -91,7 +105,7 @@ data NpcKind = NpcTalk Story | NpcShop | NpcInn deriving (Eq, Show)
 
 data Npc = Npc
   { npcPlace :: Place
-  , npcActor :: Int   -- 2=Suzu, 3=Genji, 4=Leila, 11=villager
+  , npcActor :: Int   -- 0..7=Heroes, 14=villager
   , npcX     :: Int
   , npcY     :: Int
   , npcName  :: String
@@ -113,11 +127,11 @@ worldWidth = 1800
 
 worldNodes :: [MapNode]
 worldNodes =
-  [ MapNode AshbellTown    "西：灰鐘自由市"       "灰鐘自由市・広場"     "運河と灯りの港町。宿屋・鍛冶屋・堤道へ。"         236 248 False
-  , MapNode MistriaPier    "北：翠霧の公国"       "ミストリア・古桟橋"   "濃霧に包まれた水術の国。灯守スズと第一の蒼鐘。"   540 126 False
-  , MapNode GalvaMarket    "東：鉄鎖の城塞都市"   "ガルヴァ・沈み市場"   "鋼鉄と大水門の職人国。老槍ゲンジと第二の蒼鐘。"   758 212 False
-  , MapNode SolarisCity    "南：白砂の学術都市"   "ソラリス・オアシス"   "星詠みと太陽術の都。星弓レイラと第三の蒼鐘。"     544 412 False
-  , MapNode AbyssalSanctum "中央：蒼海の大渦"     "深淵の七鐘聖域"       "三つの蒼鐘が共鳴するとき開く太古の決戦聖域。"     486 262 True
+  [ MapNode AshbellTown    "西：灰鐘自由市"       "灰鐘自由市・広場"     "何でも屋《銀星堂》の拠点。鍛冶屋・宿屋・リゼ。"   236 248 False
+  , MapNode MistriaPier    "北：翠霧の公国"       "ミストリア・古桟橋"   "帝国軍が封鎖する霧の港。元諜報員カインと第一の鐘。" 540 126 False
+  , MapNode GalvaMarket    "東：鉄鎖国ガルヴァ"   "ガルヴァ・沈み市場"   "強制徴用が続く鉄の都。老槍ガルド＆海賊バルガス。"   758 212 False
+  , MapNode SolarisCity    "南：学術都市ソラリス" "ソラリス・オアシス"   "星見の都。帝国計画の闇を知る魔導士フィオナ。"     544 412 False
+  , MapNode AbyssalSanctum "中央：蒼海の大渦"     "深淵の七鐘聖域"       "三つの蒼鐘を止めた先に待つ、帝国審問官との決戦。" 486 262 True
   ]
 
 initialRoute :: Route
@@ -125,7 +139,7 @@ initialRoute = Route
   { place      = AshbellTown
   , px         = 220
   , py         = 375
-  , party      = [Nagi, Akari]
+  , party      = [Ren, Mizuki, Celes]
   , formation  = FerryLine
   , learned    = []
   , beaten     = []
@@ -133,7 +147,8 @@ initialRoute = Route
   , lights     = []
   , relics     = []
   , visited    = [AshbellTown]
-  , crowns     = 80
+  , seenSkits  = []
+  , crowns     = 90
   , weaponTier = 0
   }
 
@@ -151,17 +166,16 @@ initial saved = World
   , trail       = []
   }
 
--- (Region tag, Area name, Subtitle, Scene ID 1..9)
 placeInfo :: Place -> (String, String, String, Int)
-placeInfo AshbellTown     = ("灰鐘自由市",   "灰鐘自由市・広場",     "冒険の始まり・港の鍛冶と酒場",   1)
-placeInfo AshbellLevee    = ("灰鐘自由市",   "河岸の堤道",           "蒼海へ続く石畳の海道",           2)
-placeInfo MistriaPier     = ("翠霧の公国",   "霧の古桟橋",           "灯守スズと濃霧の港",             3)
-placeInfo MistriaHighland = ("翠霧の公国",   "翠霧の高原街道",       "第一の蒼鐘が眠る霧の峡谷",       4)
-placeInfo GalvaMarket     = ("鉄鎖国ガルヴァ","沈み市場の石段",      "老槍ゲンジと水の都",             5)
-placeInfo GalvaGate       = ("鉄鎖国ガルヴァ","ガルヴァ大水門",       "第二の蒼鐘を鎖す鉄衛の砦",       8)
-placeInfo SolarisCity     = ("学術都市ソラリス","白砂の街ソラリス",   "星弓使いレイラと太陽のオアシス", 6)
-placeInfo SolarisCloister = ("学術都市ソラリス","星鐘の下層回廊",     "第三の蒼鐘と星詠みの遺跡",       7)
-placeInfo AbyssalSanctum  = ("大内海・中央", "深淵の七鐘聖域",       "七つの鐘が響く最終決戦地",       9)
+placeInfo AshbellTown     = ("灰鐘自由市",     "灰鐘自由市・広場",     "何でも屋《銀星堂》と危なっかしい依頼", 1)
+placeInfo AshbellLevee    = ("灰鐘自由市",     "河岸の海道",           "灰化が始まった辺境の街道",             2)
+placeInfo MistriaPier     = ("翠霧の公国",     "霧の古桟橋",           "帝国軍の封鎖線と離反者カイン",         3)
+placeInfo MistriaHighland = ("翠霧の公国",     "翠霧の高原街道",       "第一の蒼鐘が唸る霧の峡谷",             4)
+placeInfo GalvaMarket     = ("鉄鎖国ガルヴァ", "沈み市場の石段",       "老槍ガルドと自由海賊バルガス",         5)
+placeInfo GalvaGate       = ("鉄鎖国ガルヴァ", "ガルヴァ大水門",       "第二の蒼鐘を守る帝国鉄衛",             8)
+placeInfo SolarisCity     = ("学術都市ソラリス","白砂の街ソラリス",    "魔導研究者フィオナと真実の書庫",       6)
+placeInfo SolarisCloister = ("学術都市ソラリス","星鐘の下層回廊",      "第三の蒼鐘と星詠みの遺跡",             7)
+placeInfo AbyssalSanctum  = ("大内海・中央",   "深淵の七鐘聖域",       "帝国重装審問官・最終決戦",             9)
 
 isTown :: Place -> Bool
 isTown p = p `elem` [AshbellTown, MistriaPier, GalvaMarket, SolarisCity]
@@ -172,169 +186,294 @@ sanctumOpen r = all (`elem` bells r) [1, 2, 3]
 objectiveText :: Route -> String
 objectiveText r
   | sanctumOpen r && place r /= AbyssalSanctum =
-      "三つの蒼鐘が共鳴！ 世界地図(Q)から中央の『深淵の七鐘聖域』へ！"
+      "三つの蒼鐘を停止！ 世界地図(Q)から中央の『深淵の七鐘聖域』へ！"
   | place r == AbyssalSanctum =
-      "最奥の『灰鐘の番人』を打ち破り、七つの蒼鐘を鳴らせ！"
+      "帝国重装審問官を倒し、『大鐘計画』に終止符を打て！"
   | otherwise =
-      "四国を旅して仲間を集め、三つの蒼鐘を解放せよ（現在 " ++ show (length (bells r)) ++ " / 3）"
+      "四国を巡り仲間を集め、帝国の暴走蒼鐘を止めろ（現在 " ++ show (length (bells r)) ++ " / 3）"
 
 synopsisText :: Route -> [String]
 synopsisText r =
-  [ "蒼環大陸の四国（灰鐘・翠霧・ガルヴァ・ソラリス）を守る『七つの蒼鐘』が沈黙し、"
-  , "大内海の中心から異界の嵐『灰潮』が溢れ出そうとしている。"
-  , "自由地図(Q)で四国を巡り、5人の仲間と鍛えた武具・閃き奥義で三つの蒼鐘を解放せよ！"
-  ] ++
-  [ "【進行状況】 仲間 " ++ show (length (party r)) ++ "/5名   解放した蒼鐘 " ++ show (length (bells r)) ++ "/3   所持金 " ++ show (crowns r) ++ "C" ]
+  [ "ヴァルハリア帝国が推進する『大鐘計画』により、辺境の町々はエーテルを奪われ灰化しつつある。"
+  , "元騎士レン(24)と幼馴染ミズキ(23)の何でも屋《銀星堂》は、追われる少女セレスの依頼を引き受け、"
+  , "理不尽な現実へ抗うため四国を巡る旅に出た――。C/Tabで最大8名の仲間から4名編成可能！"
+  , "【記録】 仲間 " ++ show (length (party r)) ++ "/8名   停止した蒼鐘 " ++ show (length (bells r)) ++ "/3   所持金 " ++ show (crowns r) ++ "C"
+  ]
 
 -- ============================================================================
--- LONG-FORM CONTINENTAL SCENARIO DIALOGUE
+-- TALES-STYLE SKITS (全12話：幼馴染ラブコメ＆大人JRPG掛け合い！)
+-- ============================================================================
+
+allSkits :: [SkitDef]
+allSkits =
+  [ SkitDef 0 "幼馴染の距離感" [Ren, Mizuki, Celes] (\r -> place r == AshbellTown)
+      [ SkitLine Celes  "「ねえ、レンさんとミズキさんって……やっぱりご夫婦なんですか？」"
+                        "「さっきから財布の管理も食事の心配も、息がぴったりで」"
+      , SkitLine Mizuki "「ふ、夫婦じゃないわよセレスちゃん！ ただの幼馴染、腐れ縁ってやつ！」"
+                        "（恥ずかしいときの癖で、ミズキはこめかみをぐりぐりと弄る）"
+      , SkitLine Ren    "「まあ、小中高どころか独立してからずっと同じ屋根の下だからな。周りからは大体そう見られる」"
+                        "「それに、ミズキの飯と経理がなきゃ《銀星堂》は三日で潰れるしな」"
+      , SkitLine Mizuki "「……もう。レンってば、そういうこと真顔でサラッと言うんだから……調子狂うわよ」"
+                        "（頬を赤らめながらも、どこか嬉しそうに目を逸らした）"
+      ]
+  , SkitDef 1 "強がりはお見通し" [Ren, Mizuki] (\r -> not (null (beaten r)))
+      [ SkitLine Mizuki "「レン。さっきの戦い、左肩かばってたでしょ？ ちゃんと見せて」"
+                        "「平気そうな顔して、昔から無理する癖ちっとも治ってないんだから」"
+      , SkitLine Ren    "「……伊達に長い付き合いじゃないな。ちょっと掠っただけだって」"
+                        "「あんまり心配させたくなかったんだよ」"
+      , SkitLine Mizuki "「隠される方がずっと心配なの。……ほら、じっとして。灯の術で治してあげる」"
+                        "「あんたが倒れたら、私の帰る場所までなくなっちゃうんだからね」"
+      , SkitLine Ren    "「……悪かったよ。ありがとうな、ミズキ」"
+                        "（その言葉に、ミズキは小さく微笑んで頷いた）"
+      ]
+  , SkitDef 2 "危なっかしい依頼人" [Ren, Mizuki, Celes] (\r -> place r == AshbellLevee)
+      [ SkitLine Celes  "「ごめんなさい、私ひとりで何とかするつもりだったのに……お二人を巻き込んでしまって」"
+                        "「帝国に逆らったら、もう元の暮らしには戻れないかもしれないのに」"
+      , SkitLine Ren    "「気にするな。依頼を受けたのは俺たちの意思だ。それに――」"
+                        "「帝国に目をつけられた辺境の村がどうなるか、俺は昔いやというほど見てきたからな」"
+      , SkitLine Mizuki "「そうよセレスちゃん。レンが一度『やる』って決めたら、もう誰も止められないんだから」"
+                        "「それに、あんな危なっかしい子ひとりで放り出したら、寝覚めが悪いもの」"
+      ]
+  , SkitDef 3 "鍛冶屋の看板娘と姉貴分" [Lize, Mizuki, Ren] (\r -> Lize `elem` party r)
+      [ SkitLine Lize   "「いやー、やっぱミズキ姉さんの作る旅のシチューは絶品だな！ レン、お前ほんと果報者だぞ！」"
+                        "「さっさと籍入れちまえばいいのに、何モタモタしてんだよ」"
+      , SkitLine Mizuki "「ちょっとリゼちゃん！？ 何言い出すのよ急に！」"
+                        "（ミズキが真っ赤になってこめかみを押さえる）"
+      , SkitLine Ren    "「おいおい、俺だってちゃんとタイミングくらい考えてるさ。……今は帝国片付けるのが先だろ」"
+                        "（レンのさらっとした本音に、ミズキの顔がさらに真っ赤になった）"
+      , SkitLine Lize   "「おっほー！ 聞いたか今の！？ レンのやつ、もう逃げ道ないぞー！」"
+                        "「へへっ、こいつは絶対生きて帰らなきゃな！」"
+      ]
+  , SkitDef 4 "元騎士と元諜報員" [Ren, Kain, Mizuki] (\r -> Kain `elem` party r)
+      [ SkitLine Kain   "「しかし意外だな、レン。元・辺境騎士団の隊長格が、今じゃ何でも屋とは」"
+                        "「きれい事で世界は救えない――あんたも、それを知って騎士を辞めたクチだろ？」"
+      , SkitLine Ren    "「ああ。法や正義の看板を掲げた連中が、平気で辺境の村を切り捨てるのを見たからな」"
+                        "「だからこそ、今は『俺の目の届く範囲』くらいは自分の手で守るって決めてる」"
+      , SkitLine Kain   "「……ふん。青臭い理想論じゃなくて、泥を被る覚悟があるってわけか。悪くない」"
+                        "「気に入ったよ。あんたの背中は、俺の双剣で預かってやる」"
+      , SkitLine Mizuki "「……頼もしいけど、二人ともあんまり物騒なことばっかり言わないでよね」"
+                        "（苦笑しながらも、カインを仲間として受け入れるミズキだった）"
+      ]
+  , SkitDef 5 "旅費のやりくり" [Mizuki, Ren, Gald] (\r -> Gald `elem` party r)
+      [ SkitLine Mizuki "「えーっと、宿代に食費、矢の補充に武器の鍛造費……クラウンがいくらあっても足りないわね」"
+                        "「レン、また酒場で情報屋にチップ弾みすぎたでしょ？」"
+      , SkitLine Ren    "「返す言葉もございません。……でもおかげで大水門の警備体制が掴めたんだ、必要経費ってことで」"
+                        "「家計管理は全部ミズキに頭が上がらないよ」"
+      , SkitLine Gald   "「はっはっは！ いいじゃねえかレン、しっかりした嫁さんをもらって！」"
+                        "「俺も昔は散財して女房に怒られたもんだ。稼ぎは俺の槍で増やしてやるよ！」"
+      ]
+  , SkitDef 6 "銀髪の学者と星詠みの少女" [Fiona, Celes, Mizuki] (\r -> Fiona `elem` party r)
+      [ SkitLine Fiona  "「セレスさん、あなたの持つ星詠みの素養――文献でしか見たことがないほど希少です」"
+                        "「帝国があなたを執拗に追っていたのは、古鐘を強制稼働させる生贄にするためでしょう」"
+      , SkitLine Celes  "「……私、そんな道具になるために生まれたんじゃない。みんなと生きたいです！」"
+                        "「フィオナさん、知識を貸してください。絶対に大鐘計画を止めたいんです」"
+      , SkitLine Fiona  "「ええ、もちろんです。学術とは誰かを犠牲にするためのものではありませんから」"
+                        "（眼鏡を静かに押し上げ、フィオナは決意を秘めた瞳で頷いた）"
+      ]
+  , SkitDef 7 "海賊頭領の流儀" [Vargas, Gald, Ren] (\r -> Vargas `elem` party r)
+      [ SkitLine Vargas "「ガハハ！ 帝国の連中、大内海に封鎖線なんて張りやがって、海を自分の庭だと勘違いしてるぜ！」"
+                        "「レン、お前いい目をしてるな。甘っちょろい坊ちゃんじゃなくて、修羅場を潜った大人の目だ」"
+      , SkitLine Gald   "「だろ？ 俺もこいつのそういうところに惚れて槍を担いだんだ」"
+                        "「だがなバルガス、酒の飲み過ぎで船を沈めるなよ」"
+      , SkitLine Ren    "「頼りにしてるぜ、二人とも。深淵聖域まで海路をぶち抜くのは、あんたらの力が必要だ」"
+                        "「報酬は――自由な海を取り戻した後の、特上の祝杯ってことでいいか？」"
+      ]
+  , SkitDef 8 "星降る夜の約束" [Ren, Mizuki] (\r -> length (bells r) >= 2)
+      [ SkitLine Mizuki "「……ねえ、レン。少しだけ、夜風に当たってもいい？」"
+                        "「ここまで本当に厳しい旅だったわね。灰化した村を見たとき、正直すごく怖かった」"
+      , SkitLine Ren    "「……ああ。俺も正直、綺麗なだけの旅にはできないと思ってた。巻き込んで悪かったな、ミズキ」"
+                        "「でも、お前が隣にいてくれたから、俺は自分を失わずに済んだんだ」"
+      , SkitLine Mizuki "「……ずるいよ、レン。そんなこと言われたら、私……」"
+                        "「ねえ。もしこの戦いが全部終わって、無事に灰鐘へ帰れたら……ちゃんと、聞いてほしいことがあるの」"
+      , SkitLine Ren    "「わかってる。……俺からも、ずっと言えずにいたことがあるんだ」"
+                        "「だから絶対、ふたりで生きて帰ろうな」"
+      ]
+  , SkitDef 9 "8人全員集合！" [Ren, Mizuki, Celes, Vargas] (\r -> length (party r) >= 8)
+      [ SkitLine Vargas "「おいおい、気づけば俺たち8人の大所帯じゃねえか！ 帝国も真っ青だな！」"
+                        "「誰が前線に出ても負ける気がしねえぜ！」"
+      , SkitLine Celes  "「最初は私ひとりだったのに……こんなに頼もしい仲間たちが集まってくれて、夢みたいです！」"
+                        "「レンさん、ミズキさん、本当にありがとうございます！」"
+      , SkitLine Ren    "「礼を言うのは決着をつけてからだ。よし、編成（C/Tab）でベストメンバーを組んで、最後の聖域へ乗り込むぞ！」"
+                        "「誰ひとり欠けずに、全員で帰る。――いいな！」"
+      ]
+  ]
+
+availableSkit :: Route -> Maybe SkitDef
+availableSkit r = find (\s -> skId s `notElem` seenSkits r && skCond s r) allSkits
+
+-- ============================================================================
+-- MAIN STORY DIALOGUE (Mature, Grounded JRPG with Harsh Stakes & Romance)
 -- ============================================================================
 
 pages :: Story -> [Page]
 pages Prologue =
-  [ Page "語り" "蒼い内海を囲む四つの国――『蒼環大陸（アズール・リング）』。"
-                "西の灰鐘自由市、北の翠霧公国、東の鉄鎖国ガルヴァ、南の白砂都市ソラリス。"
-  , Page "語り" "古より大陸各地に据えられた『七つの蒼鐘』が、海の底の嵐を鎮めてきた。"
-                "だが今、各地の鐘が次々と沈黙し、魔物が街道と港を脅かし始めている。"
-  , Page "語り" "西の港町・灰鐘自由市で暮らす姉アカリと弟ナギは、消えた父の鐘槌を手に、"
-                "四つの国を巡り仲間を集める壮大な冒険へと旅立つ――。"
+  [ Page "語り" "アルカディア大陸――中央を支配する『ヴァルハリア帝国』と、西の辺境自由都市群。"
+                "帝国は古代遺跡『蒼鐘』からエーテルを吸い上げる『大鐘計画』で繁栄を謳歌していた。"
+  , Page "語り" "だがその裏で、エーテルを奪われた辺境の村々は大地ごと灰に変わる『灰化現象』に蝕まれ、"
+                "異議を唱えた町は帝国軍によって容赦なく封鎖・粛清される厳しい時代が続いていた。"
+  , Page "語り" "元・辺境騎士団の剣士レン（24）と、幼馴染のミズキ（23）。"
+                "二人は西の港町・灰鐘自由市で何でも屋《銀星堂》を営みながら、したたかに生きていた――。"
   ]
 pages AshbellIntro =
-  [ Page "ナギ" "「姉ちゃん！ 港の鐘だけじゃない、北の翠霧も東のガルヴァも、南のソラリスも鐘が止まったって！」"
-                "灰鐘自由市の広場には、各地から逃げ帰った船乗りたちが集まっていた。"
-  , Page "アカリ" "「三年前、父さんが海へ消えた時と同じ『灰潮』が大陸じゅうに広がってるんやね……」"
-                  "「よっしゃ、うちらで四国を回ろう！ 鍛冶屋で武器も整えて、仲間も集めよ！」"
-  , Page "語り" "【『Q』キー、または街の西端からいつでも『世界地図』を開き、四国へ自由に旅立てます！】"
-                "【街の鍛冶屋でクラウンを使って武器を強化し、ロマサガ3式の閃きと連携で戦おう！】"
+  [ Page "ミズキ" "「レン、今日の夕食は港で安く買えた白身魚のシチューよ。ほら、依頼書ばっか見てないで食べて」"
+                  "「あんた昔から集中すると食事抜くんだから。体調崩しても知らないわよ？」"
+  , Page "レン"   "「悪い悪い。相変わらず美味いな、ミズキの飯は。……伊達に長い付き合いじゃない、見抜かれてるか」"
+                  "その時、店の扉が勢いよく開き、息を切らしたひとりの少女が飛び込んできた。"
+  , Page "セレス" "「お願いします！ あなたがたが腕利きの何でも屋《銀星堂》ですね！？」"
+                  "「私を北と東と南の『蒼鐘』まで護衛してほしいんです！ 帝国の追手がすぐそこまで……！」"
+  , Page "レン"   "「……おいおい、帝国軍に追われてるってのか。そいつは街の何でも屋にゃ荷が重い話だな」"
+                  "レンは冷静に少女の震える手と、その奥にある必死な瞳を見据えた。"
+  , Page "セレス" "「このままだと、帝国が三つの蒼鐘を暴走させて辺境の町ごとエーテルを吸い尽くします！"
+                  "　誰も助けてくれないなら、私ひとりでも行くつもりでした……！」"
+  , Page "ミズキ" "「……はぁ。レン、もう顔に書いてあるわよ。『放っておけない』って」"
+                  "「いいわよセレスちゃん、その依頼引き受ける。……ただし、勝手な無茶は禁止だからね！」"
+  , Page "レン"   "「よし、決まりだ。セレス、お前の命は俺たちが預かる。……まずは街の鍛冶屋でリゼに挨拶して、準備を整えよう」"
+                  "【『T』でテイルズ風スキット、『Q』で世界地図、『C/Tab』でパーティ入れ替え＆陣形変更！】"
   ]
 pages InnStory =
-  [ Page "渡し守の宿" "「よく来たね、若い冒険者たち！ 温かいスープと寝床で疲れを癒やしていきな」"
-                      "仲間全員の英気が養われ、旅の記録がセーブされた！"
+  [ Page "宿屋の女将" "「お疲れさま！ 温かい食事と寝床を用意してあるよ。ゆっくり休んでおいき」"
+                      "パーティ全員が休息し、旅の記録がセーブされた！"
   ]
 pages (NpcStory AshbellTown) =
-  [ Page "酒場の情報屋" "「いいか、蒼環大陸の異変を止めるには北・東・南の三国にある『蒼鐘』を鳴らす必要がある」"
-                        "「北の翠霧には灯守のスズ、東のガルヴァには老槍使いのゲンジ、南のソラリスには星弓のレイラがいるはずだ」"
-  , Page "酒場の情報屋" "「どの国から回っても構わん！ 腕に自信がなければ、まずは東の河岸堤道で技を閃いてクラウンを稼ぎな！」"
-                        "（『Q』キーでいつでも世界地図を開いて別の国へ移動できます）"
+  [ Page "酒場のマスター" "「帝国の大鐘計画……もう北の翠霧も東のガルヴァも、南のソラリスも軍の封鎖が始まってる」"
+                          "「だが、各地には帝国に反発する腕利きがいるはずだ。仲間を集めりゃ道は開けるぜ」"
+  , Page "レン" "「助かるよ、マスター。……いいか、どの国から回っても構わない。世界地図(Q)で動きを見よう」"
+                "（街の鍛冶屋でリゼに話しかけると仲間に加わり、鍛造もできる！）"
   ]
 pages (NpcStory AshbellLevee) =
-  [ Page "渡し守の老人" "「この堤道は灰鐘の外れの海道だ。魔物が出るから、武器を左右キーで切り替えながら技を閃くといい」"
-                        "「クラウンが貯まったら街の鍛冶屋で武器を鍛えてもらうんだぞ！」"
+  [ Page "避難民の老人" "「わしらの村は帝国の蒼鐘が鳴った翌朝、畑ごと灰になっちまった……」"
+                        "「あんたら、頼む……どうかあの忌まわしい鐘を止めてくれ……！」"
+  , Page "レン" "「……わかった。綺麗事だけで済む相手じゃないが、必ずケリをつけてやる」"
+                "（レンの静かな決意に、ミズキがそっと彼の手を握った）"
   ]
 pages (NpcStory MistriaPier) =
-  [ Page "翠霧の漁師" "「北の高原街道の奥に、第一の蒼鐘があるんだが……巨大な『潮呑みの主』が居座ってな」"
-                      "「灯守のスズちゃんと力を合わせて、どうか翠霧の霧を晴らしてくれ！」"
+  [ Page "翠霧の漁師" "「帝国軍の検問が厳しくて舟も出せねえ。しかも高原の奥に『潮呑みの主』まで現れやがって……」"
+                      "「桟橋にいる銀髪の兄ちゃん、どうも帝国から抜けてきた凄腕らしいぜ」"
   ]
 pages (NpcStory GalvaMarket) =
-  [ Page "ガルヴァの親方" "「大水門の鉄衛が暴走しやがって、運河が完全に塞がっちまった！」"
-                        "「ゲンジの旦那の槍とあんたらの連携なら、きっと第二の蒼鐘を取り戻せる！」"
+  [ Page "ガルヴァの職人" "「大水門の鉄衛機兵のせいで、町の運河が死んじまった！ 抗議した仲間も連行されたんだ……」"
+                          "「ガルドの旦那と海賊のバルガスが市場で話してたぜ。あんたらも力を合わせてくれ！」"
   ]
 pages (NpcStory SolarisCity) =
-  [ Page "星見の学者" "「ようこそ白砂の学術都市ソラリスへ！ ここは太陽術と星弓の都です」"
-                      "「東の『星鐘回廊』に第三の蒼鐘があります。レイラ殿と共に星図の乱れを正してください！」"
+  [ Page "ソラリスの衛兵" "「学術院のフィオナ様が、帝国の『大鐘計画』の危険性を訴えて軍に目をつけられています」"
+                          "「どうかフィオナ様と力を合わせ、星鐘回廊の暴走を止めてください！」"
   ]
 pages (NpcStory _) =
-  [ Page "旅人" "「三つの蒼鐘が鳴り響けば、大内海の中心にある『深淵の七鐘聖域』への海路が開くという伝説がある……」"
-                "「5人の仲間が揃えば、きっと深淵の嵐にも打ち勝てるはずだ！」"
+  [ Page "旅人" "「三つの暴走蒼鐘を止めれば、大内海の『深淵の七鐘聖域』へ渡れるという話だ……」"
+                "「C/Tabメニューで8人の仲間から最適な4人を選んで戦うといいぞ！」"
   ]
-pages SuzuJoin =
-  [ Page "スズ" "「アカリさん、ナギ君！ 灰鐘からこの翠霧の公国まで来てくれたのですね！」"
-                "霧の古桟橋で灯杖を構える少女・スズが微笑んだ。"
-  , Page "スズ" "「公国の『第一の蒼鐘』が魔物に蝕まれてしまいました。私も連れていってください！"
-                "　『水の術』と『灯の術』で、みんなの旅を支えます！」"
-  , Page "語り" "【スズが仲間に加わった！（3人目） 戦闘メニューの左右キーで『水の術』『灯の術』が使える！】"
-                "東の高原街道へ進み、第一の蒼鐘を解放しよう！"
+pages (RecruitHero Lize) =
+  [ Page "リゼ"   "「おっ、レンにミズキ姉さん！ 帝国と一戦交えるって本当かよ！？」"
+                  "灰鐘鍛冶屋の紅外套の娘・リゼが大槌を肩に担いで駆け寄ってきた。"
+  , Page "リゼ"   "「うちの親父も帝国の徴収令で苦労してんだ。あたしも連れてけ！ 大槌と手斧で鉄の塊ごとぶっ叩いてやる！」"
+                  "【リゼが仲間に加わった！（4人目） 鍛冶師の大槌と手斧の豪快なアタッカー！】"
   ]
-pages GenjiJoin =
-  [ Page "ゲンジ" "「おう、灰鐘のガキどもじゃねえか！ ガルヴァまで来るとは度胸があるな！」"
-                  "沈み市場の石段で、歴戦の船大工・ゲンジが銛槍を肩に担いで笑った。"
-  , Page "ゲンジ" "「お前らの親父とは昔、大水門を一緒に造った仲だ。今の異変、ただ事じゃねえ。"
-                  "　俺も同行するぜ！ 槍と大剣の技で、ガルヴァの『第二の蒼鐘』を奪い返すぞ！」"
-  , Page "語り" "【ゲンジが仲間に加わった！（4人目） 槍『水門番の銛槍』と大剣『船大工の大刀』を使いこなす！】"
-                "東のガルヴァ大水門へ進み、第二の蒼鐘を解放しよう！"
+pages (RecruitHero Kain) =
+  [ Page "カイン" "「……止まれ。その星詠みの娘、帝国の指名手配犯だな」"
+                  "霧の桟橋から銀髪の男・カインが双短剣を構えて現れた。だが、その刃先はすぐ地面へ下がる。"
+  , Page "カイン" "「安心しろ、俺は昨日付で帝国情報部を抜けた。……辺境の村を実験台に焼き払う連中には付き合えん」"
+                  "「あんたが元騎士のレンか。面白い、その反逆の旅に俺の双剣も乗せてやろう」"
+  , Page "レン"   "「元・帝国情報部か。……背中を刺さないなら歓迎するぜ、カイン」"
+                  "【カインが仲間に加わった！（5人目） C/Tabの『編成』でいつでも戦闘メンバーと入れ替え可能！】"
   ]
-pages LeilaJoin =
-  [ Page "レイラ" "「あら、あなたがたが灰鐘から旅をしてきた『鐘の担い手』ね！ 私はソラリスの星詠み弓士・レイラ」"
-                  "白砂のオアシス広場に、黄金の星弓を手にした快活な女性が現れた。"
-  , Page "アカリ" "「レイラさん！ ソラリスの第三の蒼鐘も止まってるって聞いたんやけど……」"
-                  "レイラは星弓の弦を弾き、凛と微笑んだ。"
-  , Page "レイラ" "「ええ、東の『星鐘回廊』に鎖霊たちが巣食っているわ。私もパーティに加えて！"
-                  "　私の『白砂の星弓』と『太陽の術』があれば、5人連携でどんな魔物も射抜いてみせるわ！」"
-  , Page "語り" "【レイラが仲間に加わった！（5人目・フルパーティ完成！） 弓技と『太陽の術』が解放！】"
-                "東の星鐘回廊へ進み、第三の蒼鐘を解放しよう！"
+pages (RecruitHero Gald) =
+  [ Page "ガルド" "「おう、レンじゃねえか！ 騎士団を辞めて何でも屋をやってるって聞いてたが、元気そうだな！」"
+                  "沈み市場の石段で、歴戦の槍使いガルドが頼もしく笑った。"
+  , Page "ガルド" "「ガルヴァの大水門が帝国の鉄衛に占拠されちまった。昔みたいに、また俺の槍とあんたの剣を並べようぜ！」"
+                  "【ガルドが仲間に加わった！ 銛槍と大刀、鉄壁の盾を使いこなす歴戦の戦士！】"
   ]
+pages (RecruitHero Vargas) =
+  [ Page "バルガス" "「ガハハ！ お前らが噂の《銀星堂》か！ 俺は自由海賊団の頭領バルガスだ！」"
+                    "「帝国の海上封鎖が鬱陶しくてな。深淵聖域への海路をこじ開けるなら、俺の大斧も貸してやるぜ！」"
+  , Page "ミズキ"   "「海賊の頭領まで仲間に……どんどん賑やかになっていくわね」"
+                    "【バルガスが仲間に加わった！ 大斧・大剣・剛槍を振るう超高火力アタッカー！】"
+  ]
+pages (RecruitHero Fiona) =
+  [ Page "フィオナ" "「あなたがたが、各地の蒼鐘を止めている《銀星堂》の方々ですね。私は学術院のフィオナ」"
+                    "銀髪に眼鏡のクールな魔導士が、手元の星図を閉じて静かに微笑んだ。"
+  , Page "フィオナ" "「帝国の大鐘計画は、辺境の命を犠牲にして帝都だけを延命する歪んだ機構です。"
+                    "　私も同行します。水術と太陽術の知識で、必ずこの計画を終わらせましょう」"
+  , Page "語り"     "【フィオナが仲間に加わった！ 水術・太陽術を操る知性派魔導士！】"
+                    "（C/Tabメニューの『パーティ編成』から、8人の仲間を自由に4名へ入れ替えられます！）"
+  ]
+pages (RecruitHero _) = [ Page "仲間" "新たな仲間がパーティに加わった！" "" ]
 pages (LampStory _) =
-  [ Page "導灯の点火" "導灯に温かい火を移した！ 街道と海路に確かな道標が灯る。"
-                      "【旅の記録がセーブされ、ボーナス 30 クラウンを発見した！】"
+  [ Page "導灯の点火" "街道の導灯に火を移した！ 灰化に怯える旅人たちの道標になるだろう。"
+                      "【旅の記録がセーブされ、30 クラウンを発見した！】"
   ]
 pages (RelicStory _) =
-  [ Page "古の守り鐘" "旅の途中で古の青銅守り鐘を発見した！"
+  [ Page "古の星核片" "遺跡の隅から澄んだエーテルを宿す星核片を見つけた！"
                       "【パーティ全員の最大HPが＋１５上昇した！】"
   ]
 pages (BeforeBoss 1) =
-  [ Page "潮呑みの主" "翠霧の高原街道の最奥――第一の蒼鐘の前で、巨大な河神の妖『潮呑みの主』が咆哮した！"
-                      "「……霧ヲ晴ラス者ハ、呑ミ込ム……！」"
-  , Page "スズ" "「ここが正念場です！ 強打の予兆が来たら、みんなの連携で崩しましょう！」"
-                "第一の蒼鐘を懸けた戦いが始まる！"
+  [ Page "潮呑みの主" "暴走する第一の蒼鐘のエーテルを吸い込んだ河神『潮呑みの主』が、濃霧を裂いて咆哮した！"
+                      "「……鐘ノ音ニ、呑マレヨ……！」"
+  , Page "レン" "「こいつを鎮めて鐘を止める。――全員、抜刀しろ！ 強打の予兆は連携で叩き潰すぞ！」"
+                "第一の蒼鐘を巡る決戦が始まる！"
   ]
 pages (AfterBoss 1) =
-  [ Page "語り" "潮呑みの主が霧散し、翠霧の公国に澄み渡る『第一の蒼鐘』の響きが轟いた！"
-                "高原を閉ざしていた濃霧が晴れ、遠く蒼海の中央に光の柱が立つ！"
-  , Page "スズ" "「やりました！ 第一の蒼鐘が蘇りましたわ。次は世界地図(Q)から他の国へ向かいましょう！」"
-                "【第一の蒼鐘を解放！ 報酬 150 クラウン獲得！】"
+  [ Page "語り" "潮呑みの主が静まり、暴走していた『第一の蒼鐘』が沈黙した！"
+                "翠霧の公国を覆っていた灰混じりの濃霧が晴れ、澄んだ青空が戻っていく。"
+  , Page "ミズキ" "「よかった……これで翠霧の村々も灰化から救われるわね」"
+                  "【第一の蒼鐘を停止！ 報酬 160 クラウン獲得！】"
   ]
 pages (BeforeBoss 2) =
-  [ Page "鎖巻きの鉄衛" "ガルヴァ大水門の鎖柱を握る巨大鉄衛が、赤熱の覗き窓を光らせて立ち塞がった！"
-                        "ゴォォン……と重厚な鐘の唸りが渓谷に響く。"
-  , Page "ゲンジ" "「硬い装甲だが、俺らの連携と鍛えた武具なら叩き割れる！ 行くぞ！」"
-                  "第二の蒼鐘を懸けた戦いが始まる！"
+  [ Page "帝国鉄衛機兵" "ガルヴァ大水門を占拠していた帝国の重装甲機兵が、赤いセンサーを光らせて立ち塞がった！"
+                        "「反逆分子ヲ確認。排除ヲ開始スル」"
+  , Page "レン" "「……帝国らしい冷たい挨拶だな。ガルド、みんな、一気に鉄屑にしてやるぞ！」"
+                "第二の蒼鐘を巡る決戦が始まる！"
   ]
 pages (AfterBoss 2) =
-  [ Page "語り" "鎖巻きの鉄衛が崩れ落ち、ガルヴァ大水門の『第二の蒼鐘』が高らかに鳴り響いた！"
-                "止まっていた巨大な水車と運河が再び動き出し、鉄の都に歓声が上がる！"
-  , Page "ゲンジ" "「見事だ！ これで第二の蒼鐘も戻ったな。世界地図(Q)で次の国を目指すぜ！」"
-                  "【第二の蒼鐘を解放！ 報酬 200 クラウン獲得！】"
+  [ Page "語り" "帝国鉄衛機兵が爆散し、ガルヴァ大水門の『第二の蒼鐘』が停止した！"
+                "強制徴用されていた職人たちが解放され、運河に歓声が響き渡る！"
+  , Page "ガルド" "「見事なもんだレン！ これでガルヴァも息を吹き返すぜ！」"
+                  "【第二の蒼鐘を停止！ 報酬 200 クラウン獲得！】"
   ]
 pages (BeforeBoss 3) =
-  [ Page "星鐘の鎖霊群" "星鐘回廊の最奥で、三体の古き鎖霊が第三の蒼鐘を縛り上げていた！"
-                        "蒼白い霊炎が石柱を舐め、星図の床が激しく揺れる。"
-  , Page "レイラ" "「ふふ、絶好の的ね！ 私の星弓と太陽の術で、まとめて照らし出してあげるわ！」"
-                  "第三の蒼鐘を懸けた戦いが始まる！"
+  [ Page "星鐘の鎖霊群" "星鐘回廊の最奥で、帝国が強制励起させた三体の鎖霊が第三の蒼鐘を守っていた！"
+                        "蒼白い霊炎が石柱を舐め、空間が歪む。"
+  , Page "セレス" "「もう、誰にも利用させない！ レンさん、ミズキさん、みんな――行きます！」"
+                  "第三の蒼鐘を巡る決戦が始まる！"
   ]
 pages (AfterBoss 3) =
-  [ Page "語り" "鎖霊たちが光に還り、ソラリスの『第三の蒼鐘』が砂漠の夜空へ響き渡った！"
-                "白砂のオアシスに満天の星々が降り注ぐ！"
-  , Page "レイラ" "「完璧ね！ さあ、世界地図(Q)を見て――蒼海の中心へ道が開くはずよ！」"
-                  "【第三の蒼鐘を解放！ 報酬 220 クラウン獲得！】"
+  [ Page "語り" "鎖霊たちが浄化され、ソラリスの『第三の蒼鐘』が静かに停止した！"
+                "白砂のオアシスに穏やかな星明かりが戻ってくる。"
+  , Page "フィオナ" "「これで三つの供給鐘が止まりました。残るは中央の制御中枢――『深淵の七鐘聖域』のみです」"
+                    "【第三の蒼鐘を停止！ 報酬 220 クラウン獲得！】"
   ]
 pages SanctumUnlock =
-  [ Page "語り" "――ゴォォォン……！ 北・東・南、三つの蒼鐘の響きが蒼海の中央でひとつに重なった！"
-                "大渦が割れ、太古の『深淵の七鐘聖域』へ渡る光の海路が出現した！"
-  , Page "アカリ" "「いよいよ最後の決戦やね……！ みんな、武器の強化と陣形を整えて、世界地図(Q)から七鐘聖域へ行こう！」"
-                  "【世界地図に『深淵の七鐘聖域』が解放された！】"
+  [ Page "語り" "北・東・南の三つの蒼鐘が停止したことで、大内海の中央を覆っていた帝国結界が砕け散った！"
+                "『深淵の七鐘聖域』への海路が開かれる！"
+  , Page "レン" "「……いよいよ大詰めだな。帝国の連中がどんな大義を語ろうと、辺境の命を踏み台にする計画はここで終わらせる」"
+                "【世界地図(Q)に『深淵の七鐘聖域』が解放された！ C/Tabで最強の4名を編成しよう！】"
   ]
 pages (BeforeBoss 9) =
-  [ Page "灰鐘の番人" "深淵の七鐘聖域――七つの大鐘の下で、父の潜水鎧『灰鐘の番人』が鎖霊を従えて立ち上がった！"
-                      "「……七ツノ鐘ヲ、試ス……蒼環ノ未来ヲ、示セ……！」"
-  , Page "ナギ" "「父ちゃん！ 僕ら、四国を旅して最高の仲間とここまで来たよ！」"
-                "アカリ、ナギ、スズ、ゲンジ、レイラ――5人が武器を構え、最終決戦が始まる！"
+  [ Page "帝国重装審問官" "深淵の七鐘聖域――巨大な制御鐘の下で、ヴァルハリア帝国の最高審問官が立ち塞がった。"
+                          "「愚かな辺境の民め。少数の犠牲で百万の帝都を救うのが統治の理だ！」"
+  , Page "レン" "「……あんたらの『理』とやらで、どれだけ多くの笑顔が灰になったか知ってるか」"
+                "「誰かを踏み台にして成り立つ繁栄なんざ、俺がここで叩き斬ってやる。――行くぞ、みんな！」"
+  , Page "ミズキ" "「ええ、レン！ 私たちの手で、新しい明日を掴み取りましょう！」"
+                  "最終決戦――帝国重装審問官＆星鐘の鎖霊との死闘が始まる！"
   ]
-pages (BeforeBoss _) =
-  [ Page "強敵" "強大な魔物が立ち塞がった！" "全員、武器を構えよ！" ]
+pages (BeforeBoss _) = [ Page "強敵" "強敵が立ち塞がった！" "武器を構えろ！" ]
 pages (AfterBoss _) = pages Epilogue
 pages Epilogue =
-  [ Page "語り" "五人の渾身の連携が深淵の嵐を切り裂き、聖域に据えられた『七つ目の大蒼鐘』が鳴り響いた！"
-                "蒼海を覆っていた灰潮の暗雲が晴れ、四つの国すべてに黄金の朝日が差し込む。"
-  , Page "ナギ" "「……おつかれさん、父ちゃん。もう海は静かになったよ」"
-                "役目を終えた潜水鎧から静かに光が昇り、遠い灰鐘の港へと帰っていった。"
-  , Page "スズ" "「翠霧の霧も、ガルヴァの水門も、ソラリスの星図も……すべてが美しく蘇りましたね」"
-                "ゲンジが槍を肩に担ぎ、レイラが星弓を高く掲げて笑う。"
-  , Page "アカリ" "「さあ、灰鐘自由市へ帰ろう！ 母さんの待つ港で、盛大に祝杯をあげようや！」"
-                  "五人の冒険者たちの航跡が、穏やかな蒼海にいつまでも輝いていた――。"
+  [ Page "語り" "激闘の末、帝国重装審問官は崩れ落ち、暴走していた深淵の大鐘は完全に停止した。"
+                "大内海を覆っていた灰潮の暗雲が割れ、四つの国すべてに澄み渡る朝日が降り注ぐ。"
+  , Page "セレス" "「終わりましたね……！ レンさん、ミズキさん、みんなのおかげで、もう誰も灰化に怯えずに済みます！」"
+                  "ガルド、リゼ、カイン、フィオナ、バルガスもそれぞれの想いを胸に微笑み合った。"
+  , Page "ミズキ" "「……ねえ、レン。これでやっと、灰鐘の《銀星堂》に帰れるわね」"
+                  "「ほら、星降る夜に約束したこと……覚えてる？」"
+  , Page "レン"   "「ああ、忘れるわけないだろ。……ずっと腐れ縁だの幼馴染だの言って誤魔化してきたけどな」"
+                  "「ミズキ。これからも俺の隣にいてくれ。――相棒としてじゃなくて、俺のたったひとりの大切な人として」"
+  , Page "ミズキ" "「……っ！ もう、レンのくせに急に真っ直ぐすぎるんだから……！」"
+                  "（顔を真っ赤にしてこめかみを弄りながらも、ミズキは幸せそうにレンの手を強く握り返した）"
+  , Page "ミズキ" "「……うん。私の方こそ、ずっと大好きだったよ、レン。これからもずっと、一緒だからね」"
+                  "こうして、何でも屋《銀星堂》と8人の仲間たちの物語は、温かな光の中で新たな一歩を踏み出した――。"
   ]
 
 -- ============================================================================
--- WORLD ENTITIES: Towns (Smithy / Inn / NPCs), Fields, Lamps, Relics, Bosses
+-- WORLD ENTITIES (8 Heroes Recruitable Across 4 Nations!)
 -- ============================================================================
 
 lampPosition :: Place -> Maybe (Int, Int)
@@ -355,25 +494,26 @@ relicPosition _               = Nothing
 fieldNpcs :: Route -> [Npc]
 fieldNpcs r = case place r of
   AshbellTown ->
-    [ Npc AshbellTown 11 460  334 "渡し守の宿（全回復）" NpcInn
-    , Npc AshbellTown 11 840  334 "灰鐘鍛冶屋（武器強化）" NpcShop
-    , Npc AshbellTown 11 1240 342 "酒場の情報屋" (NpcTalk (NpcStory AshbellTown))
-    ]
+    [ Npc AshbellTown 14 460  334 "渡し守の宿（全回復）" NpcInn
+    , Npc AshbellTown 14 820  334 "灰鐘鍛冶屋（武器強化）" NpcShop
+    , Npc AshbellTown 14 1280 342 "酒場のマスター" (NpcTalk (NpcStory AshbellTown))
+    ] ++ [ Npc AshbellTown 4 1020 358 "鍛冶娘リゼ" (NpcTalk (RecruitHero Lize)) | Lize `notElem` party r ]
   AshbellLevee ->
-    [ Npc AshbellLevee 11 300 326 "渡し守の老人" (NpcTalk (NpcStory AshbellLevee)) ]
+    [ Npc AshbellLevee 14 300 326 "避難民の老人" (NpcTalk (NpcStory AshbellLevee)) ]
   MistriaPier ->
-    [ Npc MistriaPier 11 420 334 "翠霧の宿（全回復）" NpcInn
-    , Npc MistriaPier 11 1120 340 "翠霧の漁師" (NpcTalk (NpcStory MistriaPier))
-    ] ++ [ Npc MistriaPier 2 760 356 "灯守スズ" (NpcTalk SuzuJoin) | Suzu `notElem` party r ]
+    [ Npc MistriaPier 14 420 334 "翠霧の宿（全回復）" NpcInn
+    , Npc MistriaPier 14 1140 340 "翠霧の漁師" (NpcTalk (NpcStory MistriaPier))
+    ] ++ [ Npc MistriaPier 5 760 356 "元諜報員カイン" (NpcTalk (RecruitHero Kain)) | Kain `notElem` party r ]
   GalvaMarket ->
-    [ Npc GalvaMarket 11 440 334 "ガルヴァ鍛冶屋（武器強化）" NpcShop
-    , Npc GalvaMarket 11 1180 342 "ガルヴァの親方" (NpcTalk (NpcStory GalvaMarket))
-    ] ++ [ Npc GalvaMarket 3 800 358 "老槍ゲンジ" (NpcTalk GenjiJoin) | Genji `notElem` party r ]
+    [ Npc GalvaMarket 14 440 334 "ガルヴァ鍛冶屋（武器強化）" NpcShop
+    , Npc GalvaMarket 14 1120 342 "ガルヴァの職人" (NpcTalk (NpcStory GalvaMarket))
+    ] ++ [ Npc GalvaMarket 3 780 358 "老槍ガルド" (NpcTalk (RecruitHero Gald)) | Gald `notElem` party r ]
+      ++ [ Npc GalvaMarket 7 1360 358 "海賊バルガス" (NpcTalk (RecruitHero Vargas)) | Vargas `notElem` party r ]
   SolarisCity ->
-    [ Npc SolarisCity 11 420 334 "オアシス宿（全回復）" NpcInn
-    , Npc SolarisCity 11 820 334 "太陽の鍛冶工房（武器強化）" NpcShop
-    , Npc SolarisCity 11 1280 340 "星見の学者" (NpcTalk (NpcStory SolarisCity))
-    ] ++ [ Npc SolarisCity 4 640 358 "星弓レイラ" (NpcTalk LeilaJoin) | Leila `notElem` party r ]
+    [ Npc SolarisCity 14 420 334 "オアシス宿（全回復）" NpcInn
+    , Npc SolarisCity 14 840 334 "太陽の鍛冶工房（武器強化）" NpcShop
+    , Npc SolarisCity 14 1280 340 "ソラリスの衛兵" (NpcTalk (NpcStory SolarisCity))
+    ] ++ [ Npc SolarisCity 6 640 358 "魔導士フィオナ" (NpcTalk (RecruitHero Fiona)) | Fiona `notElem` party r ]
   _ -> []
 
 symbols :: Route -> Int -> [Symbol]
@@ -385,21 +525,21 @@ symbols r time = filter ((`notElem` beaten r) . ident) $ case place r of
   MistriaHighland ->
     [ Symbol 12 0 (520 + swing 85 15)  (365 + swing 28 40) False
     , Symbol 13 1 (980 + swing 95 70)  (375 + swing 28 110) False
-    , Symbol 1  3 1560 365 True        -- Region Boss 1: 潮呑みの主
+    , Symbol 1  3 1560 365 True
     ]
   GalvaGate ->
     [ Symbol 14 5 (560 + swing 90 30)  (365 + swing 28 50) False
     , Symbol 15 1 (1020 + swing 95 80) (380 + swing 26 20) False
-    , Symbol 2  4 1560 365 True        -- Region Boss 2: 鎖巻きの鉄衛
+    , Symbol 2  4 1560 365 True
     ]
   SolarisCloister ->
     [ Symbol 16 5 (580 + swing 90 10)  (365 + swing 30 60) False
     , Symbol 17 0 (1060 + swing 90 95) (378 + swing 28 30) False
-    , Symbol 3  5 1560 365 True        -- Region Boss 3: 星鐘の鎖霊群
+    , Symbol 3  5 1560 365 True
     ]
   AbyssalSanctum ->
     [ Symbol 18 5 (740 + swing 85 45)  (368 + swing 26 80) False
-    , Symbol 9  2 1520 365 True        -- Final Boss: 灰鐘の番人＋鎖霊×2
+    , Symbol 9  2 1520 365 True
     ]
   _ -> []
   where
@@ -412,10 +552,10 @@ encounterFor loc eid =
   let (_, nm, _, sc) = placeInfo loc
       bSc = sc + 11
   in case eid of
-    1 -> Encounter bSc "翠霧の高原  ／  蒼鐘ボス" True  [3, 0]    150
-    2 -> Encounter bSc "ガルヴァ大水門 ／ 蒼鐘ボス" True [4, 5]   200
-    3 -> Encounter bSc "星鐘回廊  ／  蒼鐘ボス"   True  [5, 5, 5] 220
-    9 -> Encounter bSc "深淵の七鐘聖域 ／ 最終決戦" True [5, 2, 5] 500
+    1  -> Encounter bSc "翠霧の高原  ／  蒼鐘ボス"   True  [3, 0]    160
+    2  -> Encounter bSc "ガルヴァ大水門 ／ 蒼鐘ボス" True  [4, 5]    200
+    3  -> Encounter bSc "星鐘回廊  ／  蒼鐘ボス"     True  [5, 5, 5] 220
+    9  -> Encounter bSc "深淵の七鐘聖域 ／ 最終決戦" True  [5, 2, 5] 500
     10 -> Encounter bSc (nm ++ " ／ 交戦") False [0, 0]     55
     11 -> Encounter bSc (nm ++ " ／ 交戦") False [0, 1]     70
     12 -> Encounter bSc (nm ++ " ／ 交戦") False [0, 5]     75
@@ -433,7 +573,7 @@ shopCost 2 = 380
 shopCost _ = 0
 
 shopTierName :: Int -> String
-shopTierName 0 = "初期武具（青銅）"
+shopTierName 0 = "初期武具（旅装）"
 shopTierName 1 = "蒼鋼鍛造 (+1 / 攻撃+18%)"
 shopTierName 2 = "星鉄鍛造 (+2 / 攻撃+36%)"
 shopTierName _ = "蒼鐘の神器 (+3 / 攻撃+55%)"
@@ -465,6 +605,14 @@ asCheckpoint r w = w { route = r, checkpoint = Just r }
 hpBonusFor :: Route -> Int
 hpBonusFor r = length (relics r) * 15
 
+swapList :: Int -> Int -> [a] -> [a]
+swapList i j xs
+  | i == j || i < 0 || j < 0 || i >= length xs || j >= length xs = xs
+  | otherwise =
+      let ai = xs !! i; aj = xs !! j
+          set k v ys = take k ys ++ [v] ++ drop (k + 1) ys
+      in set j ai (set i aj xs)
+
 -- ============================================================================
 -- STATE MACHINE
 -- ============================================================================
@@ -483,7 +631,7 @@ step held pressed old = case phase old of
   Chapter loc timer
     | ok || timer >= 110 ->
         case loc of
-          AshbellTown | AshbellTown `notElem` visited (route w) || null (beaten (route w)) && length (visited (route w)) == 1 ->
+          AshbellTown | null (beaten (route w)) && length (visited (route w)) == 1 ->
             asCheckpoint (route w) w { phase = Talk AshbellIntro 0 }
           _ -> asCheckpoint (route w) w { phase = Walk }
     | otherwise -> w { phase = Chapter loc (timer + 1) }
@@ -512,14 +660,26 @@ step held pressed old = case phase old of
              else w
     | otherwise -> w
 
-  Menu sel
+  Menu tab sel mSwap
     | cancel || toggleMenu -> w { phase = Walk }
-    | has pressed 1 -> w { phase = Menu ((sel - 1) `mod` 4) }
-    | has pressed 2 -> w { phase = Menu ((sel + 1) `mod` 4) }
-    | ok ->
+    | has pressed 4 || has pressed 8 -> w { phase = Menu (1 - tab) 0 Nothing }
+    | has pressed 1 ->
+        let lim = if tab == 0 then 4 else max 1 (length (party (route w)))
+        in w { phase = Menu tab ((sel - 1) `mod` lim) mSwap }
+    | has pressed 2 ->
+        let lim = if tab == 0 then 4 else max 1 (length (party (route w)))
+        in w { phase = Menu tab ((sel + 1) `mod` lim) mSwap }
+    | ok && tab == 0 ->
         let forms = [FerryLine, BelfryWall, ReverseSpear, AzureDragon]
             r' = (route w) { formation = forms !! (sel `mod` 4) }
-        in asCheckpoint r' w { phase = Menu sel }
+        in asCheckpoint r' w { phase = Menu 0 sel Nothing }
+    | ok && tab == 1 ->
+        case mSwap of
+          Nothing -> w { phase = Menu 1 sel (Just sel) }
+          Just a  ->
+            let r = route w
+                r' = r { party = swapList a sel (party r) }
+            in asCheckpoint r' w { phase = Menu 1 sel Nothing }
     | otherwise -> w
 
   Talk story n
@@ -527,12 +687,25 @@ step held pressed old = case phase old of
     | n + 1 < length (pages story) -> w { phase = Talk story (n + 1) }
     | otherwise -> finishStory story w
 
+  Skit sid idx
+    | cancel ->
+        let r' = (route w) { seenSkits = nub (sid : seenSkits (route w)) }
+        in asCheckpoint r' w { phase = Walk }
+    | not ok -> w
+    | otherwise ->
+        case find ((== sid) . skId) allSkits of
+          Just sk | idx + 1 < length (skLines sk) -> w { phase = Skit sid (idx + 1) }
+          _ -> let r' = (route w) { seenSkits = nub (sid : seenSkits (route w)) }
+               in asCheckpoint r' w { phase = Walk }
+
   Walk
+    | openSkit, Just sk <- availableSkit (route w) ->
+        w { phase = Skit (skId sk) 0 }
     | openMap -> w { phase = WorldMap (currentMapIdx (place (route w))) }
     | toggleMenu ->
         let fIx = case formation (route w) of
               FerryLine -> 0; BelfryWall -> 1; ReverseSpear -> 2; AzureDragon -> 3
-        in w { phase = Menu fIx }
+        in w { phase = Menu 0 fIx Nothing }
     | otherwise -> walk held pressed w
 
   Fight eid b ->
@@ -571,6 +744,7 @@ step held pressed old = case phase old of
     cancel     = has pressed 32
     toggleMenu = has pressed 128
     openMap    = has pressed 512
+    openSkit   = has pressed 1024
 
 currentMapIdx :: Place -> Int
 currentMapIdx AshbellTown     = 0
@@ -588,9 +762,7 @@ finishStory story w =
   let r = route w
   in case story of
     Prologue       -> w { phase = Chapter AshbellTown 0 }
-    SuzuJoin       -> asCheckpoint (r { party = nub (party r ++ [Suzu]) }) w { phase = Walk }
-    GenjiJoin      -> asCheckpoint (r { party = nub (party r ++ [Genji]) }) w { phase = Walk }
-    LeilaJoin      -> asCheckpoint (r { party = nub (party r ++ [Leila]) }) w { phase = Walk }
+    RecruitHero h  -> asCheckpoint (r { party = nub (party r ++ [h]) }) w { phase = Walk }
     BeforeBoss eid -> begin eid w
     AfterBoss k
       | k `elem` [1, 2, 3] && sanctumOpen r && AbyssalSanctum `notElem` visited r ->
@@ -603,7 +775,7 @@ begin :: Int -> World -> World
 begin eid w =
   let r = route w
       enc = encounterFor (place r) eid
-      b = newBattle enc (party r) (formation r) (learned r) (hpBonusFor r) (weaponTier r)
+      b = newBattle enc (take 4 (party r)) (formation r) (learned r) (hpBonusFor r) (weaponTier r)
   in w { phase = Fight eid b }
 
 walk :: Int -> Int -> World -> World
@@ -620,13 +792,17 @@ walk held pressed w
       if sBoss e then moved { phase = Talk (BeforeBoss (ident e)) 0 }
       else begin (ident e) moved
   -- Auto-recruit companions when walking right up to them
-  | loc == MistriaPier && Suzu `notElem` party r && nearPoint r (760, 356) 56 =
-      moved { phase = Talk SuzuJoin 0 }
-  | loc == GalvaMarket && Genji `notElem` party r && nearPoint r (800, 358) 56 =
-      moved { phase = Talk GenjiJoin 0 }
-  | loc == SolarisCity && Leila `notElem` party r && nearPoint r (640, 358) 56 =
-      moved { phase = Talk LeilaJoin 0 }
-  -- East / West Area Transitions or World Map exit!
+  | loc == AshbellTown && Lize `notElem` party r && nearPoint r (1020, 358) 54 =
+      moved { phase = Talk (RecruitHero Lize) 0 }
+  | loc == MistriaPier && Kain `notElem` party r && nearPoint r (760, 356) 54 =
+      moved { phase = Talk (RecruitHero Kain) 0 }
+  | loc == GalvaMarket && Gald `notElem` party r && nearPoint r (780, 358) 54 =
+      moved { phase = Talk (RecruitHero Gald) 0 }
+  | loc == GalvaMarket && Vargas `notElem` party r && nearPoint r (1360, 358) 54 =
+      moved { phase = Talk (RecruitHero Vargas) 0 }
+  | loc == SolarisCity && Fiona `notElem` party r && nearPoint r (640, 358) 54 =
+      moved { phase = Talk (RecruitHero Fiona) 0 }
+  -- East / West Area Transitions or World Map exit
   | x >= worldWidth - 44 = case eastExit loc of
       Just nextP -> enterPlace nextP 86 y w
       Nothing    -> w { phase = WorldMap (currentMapIdx loc) }

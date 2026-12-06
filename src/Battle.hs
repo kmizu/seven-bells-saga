@@ -9,7 +9,8 @@ import Data.Bits ((.&.))
 import Data.List (nub)
 import Draw (actor, actorAlpha, backdropAt, box, boxAlpha, foreground, label, portrait, vfx)
 
-data HeroId = Akari | Nagi | Suzu | Genji | Leila deriving (Eq, Ord, Read, Show, Enum, Bounded)
+data HeroId = Ren | Mizuki | Celes | Gald | Lize | Kain | Fiona | Vargas
+  deriving (Eq, Ord, Read, Show, Enum, Bounded)
 data Formation = FerryLine | BelfryWall | ReverseSpear | AzureDragon deriving (Eq, Read, Show, Enum, Bounded)
 
 data WeaponKind
@@ -104,18 +105,24 @@ data Battle = Battle
   } deriving (Eq, Show)
 
 heroName :: HeroId -> String
-heroName Akari = "アカリ"
-heroName Nagi  = "ナギ"
-heroName Suzu  = "スズ"
-heroName Genji = "ゲンジ"
-heroName Leila = "レイラ"
+heroName Ren    = "レン"
+heroName Mizuki = "ミズキ"
+heroName Celes  = "セレス"
+heroName Gald   = "ガルド"
+heroName Lize   = "リゼ"
+heroName Kain   = "カイン"
+heroName Fiona  = "フィオナ"
+heroName Vargas = "バルガス"
 
 heroActorId :: HeroId -> Int
-heroActorId Akari = 0
-heroActorId Nagi  = 1
-heroActorId Suzu  = 2
-heroActorId Genji = 3
-heroActorId Leila = 4
+heroActorId Ren    = 0
+heroActorId Mizuki = 1
+heroActorId Celes  = 2
+heroActorId Gald   = 3
+heroActorId Lize   = 4
+heroActorId Kain   = 5
+heroActorId Fiona  = 6
+heroActorId Vargas = 7
 
 weaponKindLabel :: WeaponKind -> String
 weaponKindLabel WKBlade   = "剣"
@@ -133,88 +140,115 @@ weaponKindLabel WKBow     = "弓"
 weaponKindLabel WKSun     = "太陽術"
 
 heroWeapons :: HeroId -> [Move] -> [WeaponSlot]
-heroWeapons Akari known =
-  [ WeaponSlot WKBlade "渡し守の銘剣"
+heroWeapons Ren known =
+  [ WeaponSlot WKBlade "蒼鋼の旅剣"
       ([Cut, Surge, Gale] ++ [Dawn | Dawn `elem` known] ++ [Tempest | Tempest `elem` known])
-  , WeaponSlot WKDagger "波切りの短刀"
+  , WeaponSlot WKDagger "銀星の短剣"
       ([Feint, QuickStab] ++ [FinalLetter | FinalLetter `elem` known])
   , WeaponSlot WKMartial "体術"
       [Kick, CounterStance, Guard]
   ]
-heroWeapons Nagi known =
-  [ WeaponSlot WKClub "父の青銅鐘槌"
-      ([Tap, Break, Shock] ++ [BellCrush | BellCrush `elem` known])
-  , WeaponSlot WKAxe "鎖断ちの手斧"
-      ([Tomahawk, TimberCut] ++ [HighNabla | HighNabla `elem` known])
-  , WeaponSlot WKShield "鐘守の盾"
-      [Guard, Parry]
-  ]
-heroWeapons Suzu known =
+heroWeapons Mizuki known =
   [ WeaponSlot WKWater "水の術"
       ([Dew, Tide] ++ [Maelstrom | Maelstrom `elem` known])
   , WeaponSlot WKLantern "灯の術"
       ([Guard, Heal] ++ [GrandHeal | GrandHeal `elem` known])
-  , WeaponSlot WKStaff "灯守の青銅杖"
+  , WeaponSlot WKStaff "星晶の灯杖"
       [StaffHit, SpiritGift]
   ]
-heroWeapons Genji known =
-  [ WeaponSlot WKSpear "水門番の銛槍"
-      ([Thrust, Harpoon, Sweep] ++ [DragonSpear | DragonSpear `elem` known])
-  , WeaponSlot WKGreat "船大工の大刀"
-      ([HeavySlash, FlowCut] ++ [AshMoonFlower | AshMoonFlower `elem` known])
-  , WeaponSlot WKShield "歴戦の盾"
-      [Guard, Parry]
-  ]
-heroWeapons Leila known =
-  [ WeaponSlot WKBow "白砂の星弓"
+heroWeapons Celes known =
+  [ WeaponSlot WKBow "星詠みの長弓"
       ([BowShot, ShadowBind, ArrowRain] ++ [PhoenixArrow | PhoenixArrow `elem` known] ++ [MillionStars | MillionStars `elem` known])
   , WeaponSlot WKSun "太陽の術"
       ([SunRay, SolarWind] ++ [SunBless | SunBless `elem` known])
-  , WeaponSlot WKDagger "砂漠の短剣"
+  , WeaponSlot WKDagger "護身の短刀"
       ([Feint, QuickStab] ++ [FinalLetter | FinalLetter `elem` known] ++ [Guard])
+  ]
+heroWeapons Gald known =
+  [ WeaponSlot WKSpear "水門番の銛槍"
+      ([Thrust, Harpoon, Sweep] ++ [DragonSpear | DragonSpear `elem` known])
+  , WeaponSlot WKGreat "歴戦の大刀"
+      ([HeavySlash, FlowCut] ++ [AshMoonFlower | AshMoonFlower `elem` known])
+  , WeaponSlot WKShield "鉄鎖の盾"
+      [Guard, Parry]
+  ]
+heroWeapons Lize known =
+  [ WeaponSlot WKClub "鍛冶師の大槌"
+      ([Tap, Break, Shock] ++ [BellCrush | BellCrush `elem` known])
+  , WeaponSlot WKAxe "紅蓮の手斧"
+      ([Tomahawk, TimberCut] ++ [HighNabla | HighNabla `elem` known])
+  , WeaponSlot WKShield "鉄の構え"
+      [Guard, Parry]
+  ]
+heroWeapons Kain known =
+  [ WeaponSlot WKDagger "紫影の双短剣"
+      ([Feint, QuickStab] ++ [FinalLetter | FinalLetter `elem` known])
+  , WeaponSlot WKBlade "帝国式細剣"
+      ([Cut, Surge, Gale] ++ [Dawn | Dawn `elem` known] ++ [Tempest | Tempest `elem` known])
+  , WeaponSlot WKMartial "隠密体術"
+      [Kick, CounterStance, Guard]
+  ]
+heroWeapons Fiona known =
+  [ WeaponSlot WKWater "星霜の水術"
+      ([Dew, Tide] ++ [Maelstrom | Maelstrom `elem` known])
+  , WeaponSlot WKSun "星辰の太陽術"
+      ([SunRay, SolarWind] ++ [SunBless | SunBless `elem` known])
+  , WeaponSlot WKStaff "天文の魔導杖"
+      [StaffHit, SpiritGift, Guard]
+  ]
+heroWeapons Vargas known =
+  [ WeaponSlot WKAxe "海賊王の大斧"
+      ([Tomahawk, TimberCut] ++ [HighNabla | HighNabla `elem` known])
+  , WeaponSlot WKGreat "蒼海の大剣"
+      ([HeavySlash, FlowCut] ++ [AshMoonFlower | AshMoonFlower `elem` known])
+  , WeaponSlot WKSpear "捕鯨の剛槍"
+      ([Thrust, Harpoon, Sweep] ++ [DragonSpear | DragonSpear `elem` known])
   ]
 
 formationName :: Formation -> String
-formationName FerryLine    = "渡し舟陣"
-formationName BelfryWall   = "蒼鐘十字陣"
-formationName ReverseSpear = "逆潮楔陣"
+formationName FerryLine    = "フリーファイト"
+formationName BelfryWall   = "インペリアルクロス"
+formationName ReverseSpear = "スペキュレイション"
 formationName AzureDragon  = "蒼龍の陣"
 
 formationDesc :: Formation -> String
-formationDesc FerryLine    = "均整の五人陣。連携威力＋１５％。"
+formationDesc FerryLine    = "均整の四陣。連携威力＋１５％。"
 formationDesc BelfryWall   = "前衛の被ダメ－２５％・後衛の術と回復を強化。"
 formationDesc ReverseSpear = "突撃の楔陣。全員の攻撃威力＋２０％。"
-formationDesc AzureDragon  = "五人連携特化！ 初期WP＋１＆連携威力＋２５％。"
+formationDesc AzureDragon  = "連携特化陣！ 初期WP＋１＆連携威力＋２５％。"
 
 foeName :: Int -> String
-foeName 0 = "河霧の猟犬"
-foeName 1 = "錆羽の鶴"
-foeName 2 = "灰鐘の番人"
+foeName 0 = "灰狼"
+foeName 1 = "鉄羽の怪鳥"
+foeName 2 = "帝国重装審問官"
 foeName 3 = "潮呑みの主"
-foeName 4 = "鎖巻きの鉄衛"
-foeName _ = "鐘守の鎖霊"
+foeName 4 = "帝国鉄衛機兵"
+foeName _ = "星鐘の鎖霊"
 
 foeMaxHP :: Int -> Int
-foeMaxHP 0 = 90
-foeMaxHP 1 = 115
-foeMaxHP 2 = 620
+foeMaxHP 0 = 92
+foeMaxHP 1 = 118
+foeMaxHP 2 = 580
 foeMaxHP 3 = 260
 foeMaxHP 4 = 320
 foeMaxHP _ = 135
 
 foeActorId :: Int -> Int
-foeActorId k = 5 + max 0 (min 5 k)
+foeActorId k = 8 + max 0 (min 5 k)
 
 heroBaseHP :: HeroId -> Int
-heroBaseHP Akari = 98
-heroBaseHP Nagi  = 122
-heroBaseHP Suzu  = 92
-heroBaseHP Genji = 116
-heroBaseHP Leila = 96
+heroBaseHP Ren    = 112
+heroBaseHP Mizuki = 96
+heroBaseHP Celes  = 94
+heroBaseHP Gald   = 128
+heroBaseHP Lize   = 118
+heroBaseHP Kain   = 104
+heroBaseHP Fiona  = 92
+heroBaseHP Vargas = 132
 
 newBattle :: Encounter -> [HeroId] -> Formation -> [Move] -> Int -> Int -> Battle
 newBattle enc roster form known hpBonus wepTier =
-  let party = if null roster then [Nagi, Akari] else roster
+  let party = if null roster then [Ren, Mizuki] else take 4 roster
       startBP = if form == AzureDragon then 3 else 2
       mkHero hid = let mx = heroBaseHP hid + hpBonus
                    in HeroUnit hid mx mx startBP 0 (defaultMove hid) 0 0 0
@@ -222,11 +256,14 @@ newBattle enc roster form known hpBonus wepTier =
   in Battle enc form wepTier 1 (ChooseCmd 0 0 0) (map mkHero party) (map mkFoe (encFoes enc)) known Nothing 0 0 False 0 ""
 
 defaultMove :: HeroId -> Move
-defaultMove Akari = Cut
-defaultMove Nagi  = Tap
-defaultMove Suzu  = Dew
-defaultMove Genji = Thrust
-defaultMove Leila = BowShot
+defaultMove Ren    = Cut
+defaultMove Mizuki = Dew
+defaultMove Celes  = BowShot
+defaultMove Gald   = Thrust
+defaultMove Lize   = Tap
+defaultMove Kain   = Feint
+defaultMove Fiona  = Dew
+defaultMove Vargas = Tomahawk
 
 outcome :: Battle -> Int
 outcome b = case bPhase b of
@@ -744,9 +781,11 @@ applyImpact (HeroAct hi) b =
            fs' = map hitFoe (zip [0..] (bFoes b))
            hs' = setAt hi (h { hBP = newBP }) (bHeroes b)
            cue = case hId h of
-             Nagi -> 1
-             Suzu -> 7
-             _    -> 2
+             Lize   -> 1
+             Vargas -> 1
+             Mizuki -> 7
+             Fiona  -> 7
+             _      -> 2
            msg = case bSparkNow b of
              Just upg -> "閃き！『" ++ moveName upg ++ "』を会得！ " ++ show dmg ++ " のダメージ！"
              Nothing
@@ -765,13 +804,13 @@ applyImpact (FoeAct fi) b =
            liveH = livingHeroIndices b
            isAll = heavyTurn b
            targetIdx =
-             if bForm b == BelfryWall && any (\i -> hId (bHeroes b !! i) `elem` [Nagi, Genji]) liveH
-               then head [i | i <- liveH, hId (bHeroes b !! i) `elem` [Nagi, Genji]]
+             if bForm b == BelfryWall && any (\i -> hId (bHeroes b !! i) `elem` [Gald, Lize, Vargas]) liveH
+               then head [i | i <- liveH, hId (bHeroes b !! i) `elem` [Gald, Lize, Vargas]]
                else liveH !! ((bTurn b + fi) `mod` max 1 (length liveH))
            hitOne (hi, h)
              | hHP h <= 0 = h { hLoss = 0 }
              | isAll || hi == targetIdx =
-                 let wallRed = if bForm b == BelfryWall && hId h `elem` [Nagi, Genji] then 80 else 100
+                 let wallRed = if bForm b == BelfryWall && hId h `elem` [Gald, Lize, Vargas] then 75 else 100
                      dmg1 = max 1 (raw * wallRed `div` 100)
                      finalD = case hMove h of
                        Parry         -> max 1 (dmg1 `div` 8)

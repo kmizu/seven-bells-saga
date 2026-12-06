@@ -5,7 +5,7 @@ import Battle
   , heroName, moveName, renderBattle
   )
 import Control.Monad (forM_, when)
-import Data.List (sortOn)
+import Data.List (find, sortOn)
 import Draw
 import Journey
 
@@ -21,16 +21,17 @@ cyan      = 0x7ce6f0
 
 render :: World -> IO ()
 render w = case phase w of
-  Title             -> renderTitle w
-  Chapter loc timer -> renderChapter loc timer t
-  WorldMap sel      -> renderWorldMap w sel
-  Walk              -> renderWalk w
-  Shop sel          -> renderWalk w >> renderShop w sel
-  Menu sel          -> renderWalk w >> renderMenu w sel
-  Talk story n      -> renderTalk w story n
-  Fight _ b         -> renderBattle b t
-  Fallen _          -> renderFallen t
-  Credits           -> renderCredits w
+  Title              -> renderTitle w
+  Chapter loc timer  -> renderChapter loc timer t
+  WorldMap sel       -> renderWorldMap w sel
+  Walk               -> renderWalk w
+  Shop sel           -> renderWalk w >> renderShop w sel
+  Menu tab sel mSwap -> renderWalk w >> renderMenu w tab sel mSwap
+  Talk story n       -> renderTalk w story n
+  Skit sid idx       -> renderWalk w >> renderSkit w sid idx
+  Fight _ b          -> renderBattle b t
+  Fallen _           -> renderFallen t
+  Credits            -> renderCredits w
   where t = clock w
 
 renderTitle :: World -> IO ()
@@ -38,21 +39,21 @@ renderTitle w = do
   let t = clock w
   backdrop 0 t
   foreground 0 t 480 340
-  boxAlpha 42 82 470 236 ink 195
-  box 42 82 4 236 gold
-  label 68 96 15 gold "S E V E N   B E L L S   S A G A"
-  label 66 126 68 ink "蒼鐘戦記"
-  label 64 123 68 paper "蒼鐘戦記"
-  box 68 212 310 2 gold
-  label 68 228 19 paper "四つの国と七つの鐘――五人の英雄が海を渡る。"
-  label 68 260 15 soft "長編ロマサガ風フリーシナリオRPG（最大5人パーティ）"
-  label 68 286 14 sea  "世界地図(Q)・街の鍛冶屋＆宿屋・武器別閃きバトル"
+  boxAlpha 38 78 510 242 ink 198
+  box 38 78 4 242 gold
+  label 64 92 14 gold "A S H E N   R I N G   C H R O N I C L E S"
+  label 62 120 62 ink "蒼鐘のイストリア"
+  label 60 117 62 paper "蒼鐘のイストリア"
+  box 64 202 350 2 gold
+  label 64 218 18 paper "何でも屋の幼馴染ふたりと、八人の仲間が抗う大陸叙事詩。"
+  label 64 248 15 soft "全8名パーティ（4名編成・入替自由）／ テイルズ風スキット"
+  label 64 276 14 sea  "ロマサガ3式半透明コマンドバトル ／ 四国フリーワールドマップ"
   let option y ix txt = do
-        box 68 y 230 39 (if titleChoice w == ix then gold else ink)
-        label 86 (y + 5) 21 (if titleChoice w == ix then ink else soft) txt
+        box 64 y 230 39 (if titleChoice w == ix then gold else ink)
+        label 82 (y + 5) 21 (if titleChoice w == ix then ink else soft) txt
   option 344 0 "はじめから"
   when (checkpoint w /= Nothing) (option 390 1 "つづきから")
-  footer "↑ ↓ 選択     Z / Enter 決定     Q 世界地図     C / Tab 陣形・記録" w
+  footer "↑↓ 選択   Z 決定   Q 世界地図   T スキット   C/Tab 編成・陣形" w
 
 renderChapter :: Place -> Int -> Int -> IO ()
 renderChapter loc timer t = do
@@ -61,25 +62,22 @@ renderChapter loc timer t = do
   boxAlpha 0 0 960 540 0x0a131c 195
   box 160 198 640 2 gold
   box 160 338 640 2 gold
-  label 180 214 19 gold (nation ++ "   ／   S E V E N   B E L L S   S A G A")
+  label 180 214 19 gold (nation ++ "   ／   A S H E N   R I N G")
   label 180 246 44 paper name
   label 180 302 20 soft sub
   when (timer > 18) $
     label 650 356 15 gold "Z / Enter  スキップ"
 
--- Interactive Azure Ring Continent World Map (Romancing SaGa style!)
 renderWorldMap :: World -> Int -> IO ()
 renderWorldMap w sel = do
   let r = route w
       t = clock w
       cur = worldNodes !! (sel `mod` length worldNodes)
   backdrop 11 t
-  -- Top Banner
   boxAlpha 0 0 960 54 0x0c1926 215
   box 0 53 960 2 gold
-  label 24 12 22 gold "蒼環大陸  ／  WORLD MAP"
-  label 340 16 16 paper ("解放した蒼鐘： " ++ show (length (bells r)) ++ " / 3     仲間： " ++ show (length (party r)) ++ " / 5     " ++ show (crowns r) ++ " C")
-  -- Plot all 5 continental nodes directly on the painted world map!
+  label 24 12 22 gold "アルカディア大陸  ／  WORLD MAP"
+  label 350 16 16 paper ("停止した蒼鐘： " ++ show (length (bells r)) ++ " / 3     仲間： " ++ show (length (party r)) ++ " / 8     " ++ show (crowns r) ++ " C")
   forM_ (zip [0..] worldNodes) $ \(i, n) -> do
     let isSel = i == (sel `mod` length worldNodes)
         locked = mnNeed3 n && not (sanctumOpen r)
@@ -94,10 +92,8 @@ renderWorldMap w sel = do
                | isSel   = gold
                | cleared = sea
                | otherwise = paper
-    -- Outer ring & beacon pin
     box (x - 10 - pulse) (y - 10 - pulse) (20 + pulse * 2) (20 + pulse * 2) (if isSel then vermilion else ink)
     box (x - 7) (y - 7) 14 14 dotCol
-    -- Compact floating city nameplate
     boxAlpha (x - 68) (y + 14) 136 22 0x0c1a28 215
     box (x - 68) (y + 14) 136 1 (if isSel then gold else deep)
     label (x - 62) (y + 17) 12 (if locked then soft else if isSel then gold else paper)
@@ -105,13 +101,12 @@ renderWorldMap w sel = do
     when isSel $ do
       let bob = (t `div` 6) `mod` 4
       label (x - 10) (y - 34 - bob) 20 gold "▼"
-  -- Bottom Selected Destination Card
   boxAlpha 24 446 912 80 0x0c1a28 230
   box 24 446 912 2 gold
   label 42 456 20 gold (mnNation cur ++ "  —  " ++ mnTitle cur)
   let lockedCur = mnNeed3 cur && not (sanctumOpen r)
   label 42 486 16 (if lockedCur then vermilion else paper)
-    (if lockedCur then "【封印中】北・東・南の三国にある『蒼鐘』をすべて解放すると渡航できます！" else mnDesc cur)
+    (if lockedCur then "【封印中】北・東・南の三国の『蒼鐘』をすべて停止すると渡航できます！" else mnDesc cur)
   label 646 490 14 cyan "←→↑↓ 行先選択   Z 渡航   X/Q 戻る"
 
 renderWalk :: World -> IO ()
@@ -124,22 +119,69 @@ renderWalk w = do
   backdropAt sc t camX (py r)
   renderFieldWorld w camX sc
   foreground sc t camX (py r)
-  -- Top-Left Location Card
   boxAlpha 16 14 256 54 ink 225
   box 16 14 4 54 gold
   label 32 18 13 gold (nation ++ (if isTown loc then "  [街]" else "  [街道・遺跡]"))
   label 32 36 21 paper areaName
-  -- Top-Center Objective & Crowns
   boxAlpha 284 14 392 42 ink 220
   label 296 18 14 gold ("目的：" ++ take 24 (objectiveText r))
-  label 296 36 13 sea ("所持金 " ++ show (crowns r) ++ "C   武具 +" ++ show (weaponTier r) ++ "   蒼鐘 " ++ show (length (bells r)) ++ "/3")
+  label 296 36 13 sea ("所持金 " ++ show (crowns r) ++ "C   武具 +" ++ show (weaponTier r) ++ "   仲間 " ++ show (length (party r)) ++ "/8")
   renderMiniMap r
+  -- Tales-style Skit Notification Pill at bottom-left!
+  case availableSkit r of
+    Just sk -> do
+      let pulse = (t `div` 12) `mod` 2
+      boxAlpha 18 456 320 36 (if pulse == 0 then 0x1a3652 else 0x12263c) 235
+      box 18 456 4 36 gold
+      box 18 456 320 1 gold
+      label 30 464 15 gold ("[T] スキット：「" ++ skTitle sk ++ "」")
+    Nothing -> pure ()
   let prompt
         | Just npc <- nearNpc r = "Z / Enter   " ++ npcName npc
         | nearLamp r            = "Z / Enter   導灯に火を移す（＋30C）"
-        | nearRelic r           = "Z / Enter   古の守り鐘を調べる（全員HP＋15）"
-        | otherwise             = "矢印/WASD 移動   Shift ダッシュ   Q 世界地図   C/Tab 陣形・記録"
+        | nearRelic r           = "Z / Enter   古の星核片を調べる（全員HP＋15）"
+        | otherwise             = "矢印/WASD 移動   Shift ダッシュ   Q 世界地図   C/Tab 8人編成・陣形"
   footer prompt w
+
+-- Tales-Style Skit Overlay (Dynamic Multi-Portrait Banter!)
+renderSkit :: World -> Int -> Int -> IO ()
+renderSkit _ sid idx = case find ((== sid) . skId) allSkits of
+  Nothing -> pure ()
+  Just sk -> do
+    let curLine = skLines sk !! (idx `mod` max 1 (length (skLines sk)))
+        cast = skCast sk
+        nC = length cast
+        cardW = 196
+        gap = 18
+        totalW = nC * cardW + max 0 (nC - 1) * gap
+        startX = (960 - totalW) `div` 2
+    boxAlpha 0 0 960 540 0x07111c 195
+    -- Skit Title Banner
+    boxAlpha 220 26 520 38 0x12263e 235
+    box 220 26 520 2 gold
+    label 246 34 18 gold ("✦ スキット  ／  「" ++ skTitle sk ++ "」")
+    -- Tales-style Character Face-Boxes across upper middle
+    forM_ (zip [0..] cast) $ \(i, hid) -> do
+      let cx = startX + i * (cardW + gap)
+          isSpk = hid == skSpeaker curLine
+          cy = if isSpk then 88 else 110
+          borderCol = if isSpk then gold else deep
+      boxAlpha cx cy cardW 210 0x102236 235
+      box (cx - 2) (cy - 2) (cardW + 4) 2 borderCol
+      box (cx - 2) (cy + 210) (cardW + 4) 2 borderCol
+      box (cx - 2) cy 2 210 borderCol
+      box (cx + cardW) cy 2 210 borderCol
+      portrait (heroActorId hid) (cx + 12) (cy + 8) (cardW - 24) (if isSpk then 255 else 155) True
+      boxAlpha cx (cy + 176) cardW 34 0x0a1624 235
+      label (cx + 14) (cy + 183) 17 (if isSpk then gold else soft) (heroName hid)
+    -- Skit Dialogue Box
+    boxAlpha 48 338 864 166 0x0e1d2e 242
+    box 48 338 864 2 gold
+    box 64 354 4 28 vermilion
+    label 80 352 22 gold (heroName (skSpeaker curLine))
+    label 74 394 20 paper (skLine1 curLine)
+    label 74 430 18 soft (skLine2 curLine)
+    label 670 472 15 soft (show (idx + 1) ++ " / " ++ show (length (skLines sk)) ++ "     Z 次へ   X 閉じる")
 
 renderMiniMap :: Route -> IO ()
 renderMiniMap r = do
@@ -181,7 +223,7 @@ renderFieldWorld w camX _ = do
         _ -> []
       npcItems =
         [ (npcY n, whenVisible (toScr (npcX n)) $ do
-            let sc = perspective (npcY n) (if npcActor n < 5 then 75 else 72)
+            let sc = perspective (npcY n) (if npcActor n < 8 then 75 else 72)
             actor (npcActor n) (toScr (npcX n)) (npcY n) (-sc) 0 (t + 11)
             when (nearPoint r (npcX n, npcY n) 76) $
               drawPrompt (toScr (npcX n)) (npcY n - 92) ("Z " ++ npcName n) t)
@@ -191,13 +233,11 @@ renderFieldWorld w camX _ = do
         [ (sy e, whenVisible (toScr (sx e)) $ do
             let baseS = if sBoss e then 106 else 74
                 sc = perspective (sy e) baseS
-            actor (5 + sKind e) (toScr (sx e)) (sy e) sc 0 (t + ident e * 19))
+            actor (8 + sKind e) (toScr (sx e)) (sy e) sc 0 (t + ident e * 19))
         | e <- symbols r t
         ]
-      -- 5-Hero Expressive Caterpillar Party!
-      ordered = if Akari `elem` party r
-                  then Akari : filter (/= Akari) (party r)
-                  else party r
+      -- Active 4-Hero Caterpillar Walk!
+      active4 = take 4 (party r)
       tr = trail w
       pose = if dashing w then 5 else if moving w then 1 else 0
       heroPos idx =
@@ -206,16 +246,16 @@ renderFieldWorld w camX _ = do
           let want = idx * 10
           in if length tr > want
                then tr !! want
-               else (px r - facing w * (idx * 30), py r + (idx `mod` 2) * 6 - 3, facing w)
+               else (px r - facing w * (idx * 32), py r + (idx `mod` 2) * 6 - 3, facing w)
       playerItems =
         [ let (hx, hy, hf) = heroPos idx
-              sc = perspective hy (if hid == Akari then 77 else 74)
+              sc = perspective hy (if idx == 0 then 77 else 74)
               sxScr = toScr hx
           in (hy, whenVisible sxScr $ do
                when (moving w && (t + idx * 5) `mod` 14 < 10) $
                  vfx 6 sxScr (hy + 2) sea (if dashing w then 22 else 15) (t + idx * 5)
                actor (heroActorId hid) sxScr hy (hf * sc) pose (t + idx * 6))
-        | (idx, hid) <- zip [0..] ordered
+        | (idx, hid) <- zip [0..] active4
         ]
       exitItems =
         [ (370, when (toScr (worldWidth - 60) < 980) $
@@ -257,56 +297,74 @@ renderShop w sel = do
   btn 316 1 "店を出る" paper
   footer "↑ ↓ 選択     Z / Enter 決定     X 戻る" w
 
-renderMenu :: World -> Int -> IO ()
-renderMenu w sel = do
+-- 8-Hero Active/Reserve Swap & Formation Menu!
+renderMenu :: World -> Int -> Int -> Maybe Int -> IO ()
+renderMenu w tab sel mSwap = do
   let r = route w
       forms = [FerryLine, BelfryWall, ReverseSpear, AzureDragon]
-  boxAlpha 0 0 960 540 0x0a131c 205
-  box 34 30 892 464 ink
-  box 34 30 892 2 gold
-  label 56 42 20 gold "蒼鐘戦記  ／  冒険の記録・五人陣形・閃き奥義"
-  -- Left Top: Story Synopsis
-  box 56 76 424 140 deep
-  box 56 76 3 140 gold
+  boxAlpha 0 0 960 540 0x0a131c 210
+  box 28 24 904 472 ink
+  box 28 24 904 2 gold
+  label 50 36 19 gold "銀星堂・旅の記録  ／  陣形変更 ＆ 8人パーティ入れ替え"
+  label 606 40 13 cyan "←→ で左(陣形)／右(メンバー入替)を切替"
+
+  -- LEFT: Synopsis + 4 Formations
+  box 50 70 400 134 deep
+  box 50 70 3 134 gold
   forM_ (zip [0..] (synopsisText r)) $ \(i, line) ->
-    label 70 (86 + i * 28) 13 (if i == 3 then gold else paper) line
-  -- Left Bottom: 4 Formations
-  label 56 228 15 gold "陣形変更（↑↓で選択、Zで決定）"
+    label 62 (78 + i * 28) 12 (if i == 3 then gold else paper) line
+
+  label 50 218 15 (if tab == 0 then gold else soft) "陣形変更"
   forM_ (zip [0..] forms) $ \(i, fm) -> do
-    let fy = 254 + i * 56
+    let fy = 242 + i * 58
         isCur = formation r == fm
-        isSel = sel == i
-    box 56 fy 424 48 (if isSel then 0x354a5c else deep)
-    when isSel $ box 56 fy 4 48 gold
-    label 70 (fy + 4) 15 (if isSel then gold else paper)
+        isSel = tab == 0 && sel == i
+    box 50 fy 400 50 (if isSel then 0x354a5c else deep)
+    when isSel $ box 50 fy 4 50 gold
+    label 64 (fy + 5) 15 (if isSel then gold else paper)
       (formationName fm ++ if isCur then "  【装備中】" else "")
-    label 70 (fy + 25) 12 soft (formationDesc fm)
-  -- Right: Up to 5 Party Members!
-  label 500 76 15 gold ("仲間（" ++ show (length (party r)) ++ " / 5名）＆ 閃き奥義")
+    label 64 (fy + 26) 12 soft (formationDesc fm)
+
+  -- RIGHT: Up to 8 Party Members (Slots 1-4 = Active Battle, Slots 5-8 = Reserve!)
+  label 470 70 15 (if tab == 1 then gold else soft)
+    ("パーティ編成（上4名＝戦闘参加 ／ 下4名＝控え   Zで2人選んで入替）")
   forM_ (zip [0..] (party r)) $ \(i, hid) -> do
-    let py0 = 102 + i * 74
-    box 500 py0 404 66 deep
-    portrait (heroActorId hid) 508 (py0 + 6) 54 255 True
-    label 572 (py0 + 6) 17 paper (heroName hid)
+    let py0 = 96 + i * 48
+        isActive4 = i < 4
+        isSel = tab == 1 && sel == i
+        isPick = mSwap == Just i
+        bg | isPick = 0x523b26
+           | isSel  = 0x354a5c
+           | isActive4 = 0x1c3144
+           | otherwise = 0x14212d
+    box 470 py0 442 44 bg
+    when (isSel || isPick) $ box 470 py0 4 44 (if isPick then vermilion else gold)
+    portrait (heroActorId hid) 478 (py0 + 4) 36 255 True
+    label 522 (py0 + 4) 16 (if isPick then vermilion else if isSel then gold else paper)
+      (heroName hid ++ if isActive4 then " [戦闘]" else " [控え]")
     let roleTxt = case hid of
-          Akari -> "剣・小剣・体術"
-          Nagi  -> "鐘槌・斧・盾"
-          Suzu  -> "水術・灯術・杖"
-          Genji -> "槍・大剣・盾"
-          Leila -> "弓・太陽術・小剣"
-    label 646 (py0 + 8) 13 cyan roleTxt
-    let hpMax = (case hid of Akari->98; Nagi->122; Suzu->92; Genji->116; Leila->96) + hpBonusFor r
-    label 572 (py0 + 28) 13 sea ("最大HP " ++ show hpMax ++ "   武具 +" ++ show (weaponTier r))
+          Ren    -> "剣・小剣・体術"
+          Mizuki -> "水術・灯術・杖"
+          Celes  -> "弓・太陽術・小剣"
+          Gald   -> "槍・大剣・盾"
+          Lize   -> "槌・斧・盾"
+          Kain   -> "双短剣・細剣・体術"
+          Fiona  -> "水術・太陽術・杖"
+          Vargas -> "大斧・大剣・槍"
+    label 654 (py0 + 6) 12 cyan roleTxt
+    let hpMax = (case hid of Ren->112; Mizuki->96; Celes->94; Gald->128; Lize->118; Kain->104; Fiona->92; Vargas->132) + hpBonusFor r
+    label 522 (py0 + 24) 12 sea ("HP " ++ show hpMax ++ "  武具+" ++ show (weaponTier r))
     let heroSparks = filter (\m -> m `elem` learned r) $ case hid of
-          Akari -> [Dawn, Tempest, FinalLetter]
-          Nagi  -> [BellCrush, HighNabla]
-          Suzu  -> [GrandHeal, Maelstrom]
-          Genji -> [DragonSpear, AshMoonFlower]
-          Leila -> [PhoenixArrow, MillionStars, SunBless]
-        sparkStr = if null heroSparks then "閃き奥義：未習得"
-                   else "奥義：" ++ unwords (map moveName (take 3 heroSparks))
-    label 572 (py0 + 46) 12 gold sparkStr
-  footer "↑ ↓ 陣形選択     Z / Enter 適用     X / C / Tab 戻る" w
+          Ren    -> [Dawn, Tempest, FinalLetter]
+          Mizuki -> [GrandHeal, Maelstrom]
+          Celes  -> [PhoenixArrow, MillionStars, SunBless]
+          Gald   -> [DragonSpear, AshMoonFlower]
+          Lize   -> [BellCrush, HighNabla]
+          Kain   -> [FinalLetter, Dawn]
+          Fiona  -> [Maelstrom, SunBless]
+          Vargas -> [HighNabla, AshMoonFlower, DragonSpear]
+    label 654 (py0 + 24) 12 gold (if null heroSparks then "閃き奥義：未習得" else "奥義：" ++ unwords (map moveName (take 2 heroSparks)))
+  footer "←→ タブ切替   ↑↓ 選択   Z 適用／メンバー入替   X / C / Tab 戻る" w
 
 renderTalk :: World -> Story -> Int -> IO ()
 renderTalk w story n = do
@@ -316,26 +374,32 @@ renderTalk w story n = do
          | story == Epilogue = 10
          | otherwise = let (_,_,_,s) = placeInfo (place (route w)) in s
   backdrop sc t
-  when (story == BeforeBoss 1) $ actor 8 500 326 112 0 t
-  when (story == BeforeBoss 2) $ actor 9 500 326 112 0 t
-  when (story == BeforeBoss 3) $ actor 10 500 326 112 0 t
-  when (story == BeforeBoss 9) $ actor 7 500 326 112 0 t
+  when (story == BeforeBoss 1) $ actor 11 500 326 112 0 t
+  when (story == BeforeBoss 2) $ actor 12 500 326 112 0 t
+  when (story == BeforeBoss 3) $ actor 13 500 326 112 0 t
+  when (story == BeforeBoss 9) $ actor 10 500 326 112 0 t
   foreground sc t 480 340
-  let leftWho  | speaker == "スズ"   = Just 2
-               | speaker == "レイラ" = Just 4
-               | otherwise           = Just 0
-      rightWho | speaker == "ゲンジ" = Just 3
-               | speaker == "レイラ" = Just 1
-               | otherwise           = Just 1
-      leftActive  = speaker `elem` ["アカリ", "スズ", "レイラ"]
-      rightActive = speaker `elem` ["ナギ", "ゲンジ"]
+  let speakerId = case speaker of
+        "レン"     -> Just 0
+        "ミズキ"   -> Just 1
+        "セレス"   -> Just 2
+        "ガルド"   -> Just 3
+        "リゼ"     -> Just 4
+        "カイン"   -> Just 5
+        "フィオナ" -> Just 6
+        "バルガス" -> Just 7
+        _          -> Nothing
+      leftWho = case speakerId of
+        Just sid | sid /= 1 -> sid
+        _                   -> 0
+      rightWho = case speakerId of
+        Just 1 -> 1
+        _      -> 1
+      leftActive  = speakerId == Just leftWho
+      rightActive = speakerId == Just rightWho
   when (story /= Prologue && story /= SanctumUnlock) $ do
-    case leftWho of
-      Just lw -> portrait lw 48 (if leftActive then -6 else 32) (if leftActive then 356 else 306) 255 False
-      Nothing -> pure ()
-    case rightWho of
-      Just rw -> portrait rw (if rightActive then 556 else 602) (if rightActive then -6 else 32) (if rightActive then 356 else 306) 255 False
-      Nothing -> pure ()
+    portrait leftWho  48  (if leftActive then -6 else 32)  (if leftActive then 356 else 306) 255 False
+    portrait rightWho (if rightActive then 556 else 602) (if rightActive then -6 else 32) (if rightActive then 356 else 306) 255 False
   boxAlpha 32 342 896 172 ink 240
   box 32 342 896 2 gold
   box 48 358 4 28 vermilion
@@ -350,9 +414,9 @@ renderFallen t = do
   boxAlpha 130 144 700 242 ink 238
   box 130 144 700 2 vermilion
   label 174 172 18 gold "全 滅   ／   再 挑 戦"
-  label 172 206 38 paper "七つの鐘は、まだ鳴り止んでいない。"
+  label 172 206 38 paper "まだ終わらせるわけにはいかない。"
   label 174 274 18 soft "強打の予兆には、連携や『鐘楼砕き』『影縫い』で崩そう。"
-  label 174 304 17 sea "街の鍛冶屋で武器を強化し、5人の仲間を揃えるとさらに有利！"
+  label 174 304 17 sea "街の鍛冶屋で武器を強化し、8人から最適な4名を編成しよう！"
   label 174 344 18 gold "Z / Enter   全快で再戦        X   タイトルへ"
 
 renderCredits :: World -> IO ()
@@ -361,16 +425,16 @@ renderCredits w = do
       r = route w
   backdrop 10 t
   foreground 10 t 480 340
-  boxAlpha 38 62 500 412 ink 232
+  boxAlpha 38 62 520 412 ink 232
   box 38 62 4 412 gold
-  label 68 84 15 gold "S E V E N   B E L L S   S A G A   /   F I N"
-  label 64 118 44 paper "蒼海へ響く七つの鐘"
-  label 68 184 19 soft "四つの国に朝日が戻り、灰鐘自由市の港に"
-  label 68 214 19 paper "五人の英雄たちを乗せた舟が凱旋した。"
-  label 68 260 17 sea  ("仲間になった英雄   " ++ show (length (party r)) ++ " / 5 名")
-  label 68 288 17 cyan ("解放した蒼鐘       " ++ show (length (bells r)) ++ " / 3 ＋ 最終聖域")
-  label 68 316 17 gold ("閃いた奥義         " ++ show (length (learned r)) ++ " / 12 種")
-  label 68 344 17 paper ("武具鍛造段階       " ++ shopTierName (weaponTier r))
+  label 68 84 15 gold "A S H E N   R I N G   C H R O N I C L E S   /   F I N"
+  label 64 118 42 paper "蒼鐘のイストリア"
+  label 68 182 19 soft "灰鐘の街へ戻ったレンとミズキ、そして仲間たち。"
+  label 68 212 19 paper "何でも屋《銀星堂》の新たな日々が始まる。"
+  label 68 256 17 sea  ("集まった仲間       " ++ show (length (party r)) ++ " / 8 名")
+  label 68 284 17 cyan ("視聴したスキット   " ++ show (length (seenSkits r)) ++ " / " ++ show (length allSkits) ++ " 話")
+  label 68 312 17 gold ("閃いた奥義         " ++ show (length (learned r)) ++ " / 12 種")
+  label 68 340 17 paper ("武具鍛造段階       " ++ shopTierName (weaponTier r))
   label 68 424 16 soft "Z / Enter    タイトルへ"
 
 footer :: String -> World -> IO ()

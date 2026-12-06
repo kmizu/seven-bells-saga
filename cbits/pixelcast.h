@@ -612,12 +612,12 @@ static void pixelActor(int id,int x,int y,int scale,int pose,int frame){
     Ink local={spriteDC,AX,AY,1,scale<0};Ink surface={spriteDC,0,0,1,0};
     rect(surface,0xff00dd,0,0,W,H);
     if(id<2)pixelHuman(local,id,pose,frame);
-    else if(id==5)wolf(local,pose,frame);
-    else if(id==6)kestrel(local,pose,frame);
-    else if(id==7)diver(local,pose,frame);
-    else if(id==8)catfish(local,pose,frame);
-    else if(id==9)ironcrab(local,pose,frame);
-    else if(id==10)wisp(local,pose,frame);
+    else if(id==8)wolf(local,pose,frame);
+    else if(id==9)kestrel(local,pose,frame);
+    else if(id==10)diver(local,pose,frame);
+    else if(id==11)catfish(local,pose,frame);
+    else if(id==12)ironcrab(local,pose,frame);
+    else if(id==13)wisp(local,pose,frame);
     else villager(local,pose,frame);
     if(pose==3){
         line(local,cloth('A'),-13,-43,4,-43);line(local,cloth('w'),-4,-49,-4,-38);

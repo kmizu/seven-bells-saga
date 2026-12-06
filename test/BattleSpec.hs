@@ -7,8 +7,9 @@ check :: IO ()
 check = do
   let encMob   = Encounter 13 "テスト交戦" False [0, 1] 60
       encBoss  = Encounter 20 "深淵の七鐘聖域" True [5, 2, 5] 500
-      party2   = [Nagi, Akari]
-      party5   = [Nagi, Akari, Suzu, Genji, Leila]
+      party2   = [Ren, Mizuki]
+      party4A  = [Ren, Mizuki, Celes, Lize]
+      party4B  = [Kain, Fiona, Gald, Vargas]
 
   -- 1. Cancel from target select returns to RS3 command window; cancel from hero 1 returns to hero 0
   let opening = newBattle encMob party2 FerryLine [] 0 0
@@ -17,34 +18,29 @@ check = do
   let backH   = input [16, 16, 32] opening
   assert "cancel from second hero returns to first hero" (tickBattle 0 backH == opening)
 
-  -- 2. Weapon 0 -> Row 1 sparks BellCrush & Dawn
+  -- 2. Ren Blade (Surge -> Dawn) & Mizuki Water (Tide -> Maelstrom) spark!
   let sparked = runTurn [(0, 1), (0, 1)] opening
-  assert "Nagi sparked BellCrush from Club" (BellCrush `elem` learnedMoves sparked)
-  assert "Akari sparked Dawn from Blade" (Dawn `elem` learnedMoves sparked)
+  assert "Ren sparked Dawn" (Dawn `elem` learnedMoves sparked)
+  assert "Mizuki sparked Maelstrom" (Maelstrom `elem` learnedMoves sparked)
 
-  -- 3. Left/Right (key 8) switches weapon! Secondary weapons spark HighNabla & FinalLetter
-  let secondary = runTurn [(1, 1), (1, 1)] opening
-  assert "Nagi sparked HighNabla from Axe" (HighNabla `elem` learnedMoves secondary)
-  assert "Akari sparked FinalLetter from Dagger" (FinalLetter `elem` learnedMoves secondary)
+  -- 3. Celes Bow (ShadowBind -> PhoenixArrow) & Lize Club (Break -> BellCrush)
+  let pair2 = newBattle encMob [Celes, Lize] AzureDragon [] 0 0
+      sp2   = runTurn [(0, 1), (0, 1)] pair2
+  assert "Celes sparked PhoenixArrow" (PhoenixArrow `elem` learnedMoves sp2)
+  assert "Lize sparked BellCrush" (BellCrush `elem` learnedMoves sp2)
 
-  -- 4. Leila's Bow (ShadowBind -> PhoenixArrow) & Sun Magic (SolarWind -> SunBless) in 5-hero party!
-  let leilaTest = newBattle encMob [Leila, Akari] AzureDragon [] 0 1
-      leilaBow  = runTurn [(0, 1), (0, 1)] leilaTest
-  assert "Leila sparked PhoenixArrow from Bow" (PhoenixArrow `elem` learnedMoves leilaBow)
-  let leilaSun  = runTurn [(1, 1), (0, 0)] leilaTest
-  assert "Leila sparked SunBless from Sun Magic" (SunBless `elem` learnedMoves leilaSun)
+  -- 4. Alternate 4-hero party (Kain, Fiona, Gald, Vargas) defeats Final Boss!
+  let bossA = playToWin 4 (newBattle encBoss party4A AzureDragon [] 45 1)
+      bossB = playToWin 4 (newBattle encBoss party4B ReverseSpear [] 45 1)
+  assert "Core 4-hero party defeats final boss" (outcome bossA == 1)
+  assert "Swapped 4-hero party (Kain/Fiona/Gald/Vargas) defeats final boss" (outcome bossB == 1)
+  assert "Swapped party sparked multiple Hirameki techs" (length (learnedMoves bossB) >= 3)
 
-  -- 5. Full 5-hero party with AzureDragon formation defeats Final Boss & sparks >= 4 techs!
-  let bossInit = newBattle encBoss party5 AzureDragon [] 45 0
-      bossEnd  = playToWin 5 bossInit
-  assert "5-hero party defeats final boss + 2 wisps" (outcome bossEnd == 1)
-  assert "5-hero party learned multiple Hirameki techs" (length (learnedMoves bossEnd) >= 4)
-
-  -- 6. Guard-only battle ends in defeat
-  let guardOnly = iterate (runTurn [(2, 0), (2, 2)]) (newBattle encBoss party2 FerryLine [] 0 0) !! 80
+  -- 5. Guard-only battle ends in defeat
+  let guardOnly = iterate (runTurn [(2, 2), (1, 0)]) (newBattle encBoss party2 FerryLine [] 0 0) !! 80
   assert "guard-only battle ends in defeat" (outcome guardOnly == 2)
 
-  putStrLn "Battle OK: 5-hero party, Leila Bow/Sun Hirameki, AzureDragon, weapon tiers, RS3 menu, final boss clear"
+  putStrLn "Battle OK: 8-hero roster, 4-active RS3 menu, multi-weapon Hirameki, swapped-party boss clear, defeat"
   where
     assert msg yes = unless yes (fail msg)
 
