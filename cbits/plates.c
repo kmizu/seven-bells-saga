@@ -12,6 +12,8 @@ typedef struct { HDC dc; HBITMAP bitmap; int w,h; } Picture;
 static Picture portraits[5], views[12];
 /* Chibi sheets: 0=cast_rm(2), 1=leila(1), 2=cast2(2), 3=cast(2), 4=cast_kfv(3) */
 static Picture fieldCast[5], battleCast[5];
+/* Town NPC chibi sheet: 8 distinct townsfolk (ids 14..21) x 2 rows (right/left) */
+static Picture npcCast;
 static IWICImagingFactory *factory;
 static HDC sceneryCache;
 static HDC panoCache[12];
@@ -68,6 +70,7 @@ int art_load(const wchar_t *dir){
         count+=load(&fieldCast[i],dir,fNames[i]);
         count+=load(&battleCast[i],dir,bNames[i]);
     }
+    count+=load(&npcCast,dir,L"npcs-field.png");
     const wchar_t *names[]={
         L"title.bmp",          /* 0 */
         L"town_ashbell.bmp",   /* 1 */
@@ -102,7 +105,28 @@ static void heroSheetMap(int who,int *bank,int *local,int *count){
 
 int art_chibi_alpha(int who,int x,int y,int scale,int pose,int frame,int alpha){
     int size=abs(scale);
-    if(who<0 || who>7 || alpha<=0)return 0;
+    if(alpha<=0)return 0;
+    if(who>=14 && who<=21){
+        if(!npcCast.dc)return 0;
+        int cell=npcCast.w/8;
+        if(npcCast.h!=2*cell || cell<=0)return 0;
+        int col=who-14;
+        int row=(scale<0)?1:0;
+        double b=sin((frame+who*29)*0.072);
+        int squashH=(int)lround(b*1.8);
+        int squashW=(int)lround(-b*0.9);
+        int baseW=(size*170+50)/100;
+        int width=baseW+squashW;
+        int height=baseW+squashH;
+        if(width<8) width=8;
+        if(height<8) height=8;
+        if(alpha>255) alpha=255;
+        BLENDFUNCTION blend={AC_SRC_OVER,0,(BYTE)alpha,AC_SRC_ALPHA};
+        AlphaBlend(canvas,x-width/2,y-(height*92+50)/100,width,height,
+                   npcCast.dc,col*cell,row*cell,cell,cell,blend);
+        return 1;
+    }
+    if(who<0 || who>7)return 0;
     int bank=0, localWho=0, cnt=1;
     heroSheetMap(who,&bank,&localWho,&cnt);
     Picture *sheet=size<100?&fieldCast[bank]:&battleCast[bank];

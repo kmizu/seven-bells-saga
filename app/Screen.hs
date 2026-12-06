@@ -199,9 +199,14 @@ renderEntities2D w camX camY = do
         , (rid, tx, ty) <- overworldRelics
         , rid `notElem` relics r
         ]
+      (mw, _) = mapDims loc
+      mapW = mw * tileSize
       npcItems =
         [ (npcY n, whenVis (toScrX (npcX n)) (toScrY (npcY n)) $ do
-            actor (npcActor n) (toScrX (npcX n)) (toScrY (npcY n)) (-64) 0 (t + 11)
+            let dir = if nearPoint r (npcX n, npcY n) 130
+                        then (if px r < npcX n then -64 else 64)
+                        else (if npcX n < mapW `div` 2 then 64 else -64)
+            actor (npcActor n) (toScrX (npcX n)) (toScrY (npcY n)) dir 0 (t + npcX n `mod` 37)
             when (nearPoint r (npcX n, npcY n) 72) $
               drawPrompt (toScrX (npcX n)) (toScrY (npcY n) - 74) ("Z " ++ npcName n) t)
         | n <- fieldNpcs r

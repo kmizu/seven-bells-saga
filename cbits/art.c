@@ -352,16 +352,16 @@ void art_actor(int id,int xFeet,int yFeet,int scalePercent,int pose,int frame){
     if(!scalePercent)return;
     int restore=SaveDC(canvas);
     double size=fabs(scalePercent*.01);
-    int width=(id==10||id==11||id==12)?44:id>=8?28:18;
+    int width=(id==10||id==11||id==12)?44:(id>=8&&id<=13)?28:18;
     contactShadow(xFeet,yFeet,(int)lround((width+5)*size),(int)lround(((id==10||id==11||id==12)?9:6)*size));
-    if(id>=8 || !art_chibi(id,xFeet,yFeet,scalePercent,pose,frame))
+    if((id>=8 && id<=13) || !art_chibi(id,xFeet,yFeet,scalePercent,pose,frame))
         pixelActor(id,xFeet,yFeet,scalePercent,pose,frame);
     RestoreDC(canvas,restore);
 }
 void art_actor_alpha(int id,int xFeet,int yFeet,int scalePercent,int pose,int frame,int alpha){
     if(!scalePercent || alpha<=0)return;
     int restore=SaveDC(canvas);
-    if(id>=0 && id<8) art_chibi_alpha(id,xFeet,yFeet,scalePercent,pose,frame,alpha);
+    if((id>=0 && id<8) || (id>=14 && id<=21)) art_chibi_alpha(id,xFeet,yFeet,scalePercent,pose,frame,alpha);
     RestoreDC(canvas,restore);
 }
 /* Rich visual effects for Romancing SaGa battle & expressive field footsteps.

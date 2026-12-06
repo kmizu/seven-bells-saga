@@ -33,6 +33,7 @@ data Story
   = Prologue
   | AshbellIntro
   | NpcStory Place
+  | TownChat Int
   | InnStory
   | RelicStory Int
   | RecruitHero HeroId
@@ -97,7 +98,7 @@ data NpcKind = NpcTalk Story | NpcShop | NpcInn deriving (Eq, Show)
 
 data Npc = Npc
   { npcPlace :: Place
-  , npcActor :: Int   -- 0..7=Heroes, 14=villager
+  , npcActor :: Int   -- 0..7=Heroes, 14..21=Town NPCs (Inn/Smith/Tavern/Guard/Fisher/Artisan/Girl/Elder)
   , npcX     :: Int
   , npcY     :: Int
   , npcName  :: String
@@ -343,6 +344,44 @@ pages (NpcStory MapSolaris) =
   ]
 pages (NpcStory _) =
   [ Page "旅人" "「広い草原や砂漠には魔物がうろついている。強くなったら街の鍛冶屋で武具を鍛えるといいぞ！」" "" ]
+pages (TownChat 1) =
+  [ Page "パン屋の町娘" "「あら、銀星堂のレンさんにミズキさん！ 焼きたての黒パン、旅のお供にどう？」"
+                        "「最近は帝国の検問が厳しくて、港の船も減っちゃったのよ……気をつけて行ってきてね！」"
+  ]
+pages (TownChat 2) =
+  [ Page "南門の衛兵" "「この先、南門を出ればアルカディアの草原街道だ。魔物も増えてるから油断するなよ」"
+                      "「迷ったら『Q』で世界地図を開けば、各地の街と蒼鐘遺跡の位置が一目でわかるぜ」"
+  ]
+pages (TownChat 3) =
+  [ Page "港町の長老" "「古の七鐘は本来、大地のエーテルを穏やかに循環させるための祈りの器じゃった」"
+                      "「それを兵器に転用するなど、帝国も人の分を忘れおったか……」"
+  ]
+pages (TownChat 4) =
+  [ Page "霧町の町娘" "「ミストリアの霧って、蒼鐘が静かな日はすごく透き通って綺麗なのよ」"
+                      "「でも最近は湖の方から低い鐘の唸りが響いてきて、みんな少し怖がってるの」"
+  ]
+pages (TownChat 5) =
+  [ Page "礼拝堂の長老" "「水鏡の術は、傷を癒やすだけでなく心の乱れを鎮める力がある」"
+                        "「お連れのお嬢さん、いい灯（ともしび）を持っておるな。大事になされよ」"
+  ]
+pages (TownChat 6) =
+  [ Page "鉄門の衛兵" "「ガルヴァの鍛冶場では、帝国の徴収に逆らって腕のいい職人が何人も連れて行かれた」"
+                      "「あんたらが遺跡の鉄衛機兵を止めてくれるってんなら、俺も陰ながら応援するぜ」"
+  ]
+pages (TownChat 7) =
+  [ Page "市場の行商娘" "「ねえねえ、バトル中に武器を『←/→』で切り替えると、技を閃きやすくなるって知ってた？」"
+                        "「仲間が4人を超えても『C』キーでいつでも入れ替えられるから、いろんな編成を試してみてね！」"
+  ]
+pages (TownChat 8) =
+  [ Page "星見の長老" "「三つの蒼鐘がすべて鎮まれば、中央の蒼海より深淵の聖域へ至る光の橋が蘇る」"
+                      "「星詠みの巫女よ……そなたの旅路に、古の星の導きがあらんことを」"
+  ]
+pages (TownChat 9) =
+  [ Page "オアシスの町娘" "「ソラリスの夜風は涼しくて気持ちいいでしょ？ 旅の疲れが溜まったら宿で休んでいってね」"
+                          "「あ、ときどき『T』キーで仲間とおしゃべり（スキット）すると、意外な本音が聞けるかもよ！」"
+  ]
+pages (TownChat _) =
+  [ Page "町人" "「気をつけて旅を続けてくれよな！」" "" ]
 pages (RecruitHero Lize) =
   [ Page "リゼ"   "「おっ、レンにミズキ姉さん！ 帝国と一戦交えるって本当かよ！？」"
                   "灰鐘鍛冶屋の紅外套の娘・リゼが大槌を肩に担いで駆け寄ってきた。"
@@ -464,22 +503,31 @@ fieldNpcs :: Route -> [Npc]
 fieldNpcs r = case place r of
   MapAshbell ->
     [ mkNpc MapAshbell 14 23 7  "渡し守の宿（全回復）" NpcInn
-    , mkNpc MapAshbell 14 24 16 "灰鐘鍛冶屋（武器強化）" NpcShop
-    , mkNpc MapAshbell 14 6  17 "酒場のマスター" (NpcTalk (NpcStory MapAshbell))
+    , mkNpc MapAshbell 15 24 16 "灰鐘鍛冶屋（武器強化）" NpcShop
+    , mkNpc MapAshbell 16 6  17 "酒場のマスター" (NpcTalk (NpcStory MapAshbell))
+    , mkNpc MapAshbell 20 13 12 "パン屋の町娘" (NpcTalk (TownChat 1))
+    , mkNpc MapAshbell 17 18 19 "南門の衛兵" (NpcTalk (TownChat 2))
+    , mkNpc MapAshbell 21 10 9  "港町の長老" (NpcTalk (TownChat 3))
     ] ++ [ mkNpc MapAshbell 4 20 15 "鍛冶娘リゼ" (NpcTalk (RecruitHero Lize)) | Lize `notElem` party r ]
   MapMistria ->
     [ mkNpc MapMistria 14 6  7  "翠霧の宿（全回復）" NpcInn
-    , mkNpc MapMistria 14 23 7  "翠霧の漁師" (NpcTalk (NpcStory MapMistria))
+    , mkNpc MapMistria 18 23 7  "翠霧の漁師" (NpcTalk (NpcStory MapMistria))
+    , mkNpc MapMistria 20 11 14 "霧町の町娘" (NpcTalk (TownChat 4))
+    , mkNpc MapMistria 21 20 9  "礼拝堂の長老" (NpcTalk (TownChat 5))
     ] ++ [ mkNpc MapMistria 5 15 8 "元諜報員カイン" (NpcTalk (RecruitHero Kain)) | Kain `notElem` party r ]
   MapGalva ->
-    [ mkNpc MapGalva 14 6  7  "ガルヴァ鍛冶屋（武器強化）" NpcShop
-    , mkNpc MapGalva 14 6  17 "ガルヴァの職人" (NpcTalk (NpcStory MapGalva))
+    [ mkNpc MapGalva 15 6  7  "ガルヴァ鍛冶屋（武器強化）" NpcShop
+    , mkNpc MapGalva 19 6  17 "ガルヴァの職人" (NpcTalk (NpcStory MapGalva))
+    , mkNpc MapGalva 17 24 8  "鉄門の衛兵" (NpcTalk (TownChat 6))
+    , mkNpc MapGalva 20 12 17 "市場の行商娘" (NpcTalk (TownChat 7))
     ] ++ [ mkNpc MapGalva 3 15 9  "老槍ガルド" (NpcTalk (RecruitHero Gald)) | Gald `notElem` party r ]
       ++ [ mkNpc MapGalva 7 23 17 "海賊バルガス" (NpcTalk (RecruitHero Vargas)) | Vargas `notElem` party r ]
   MapSolaris ->
     [ mkNpc MapSolaris 14 6  7  "オアシス宿（全回復）" NpcInn
-    , mkNpc MapSolaris 14 23 7  "太陽の鍛冶工房（武器強化）" NpcShop
-    , mkNpc MapSolaris 14 24 18 "ソラリスの衛兵" (NpcTalk (NpcStory MapSolaris))
+    , mkNpc MapSolaris 15 23 7  "太陽の鍛冶工房（武器強化）" NpcShop
+    , mkNpc MapSolaris 17 24 18 "ソラリスの衛兵" (NpcTalk (NpcStory MapSolaris))
+    , mkNpc MapSolaris 21 6  18 "星見の長老" (NpcTalk (TownChat 8))
+    , mkNpc MapSolaris 20 18 8  "オアシスの町娘" (NpcTalk (TownChat 9))
     ] ++ [ mkNpc MapSolaris 6 11 18 "魔導士フィオナ" (NpcTalk (RecruitHero Fiona)) | Fiona `notElem` party r ]
   MapOverworld -> []
   where
