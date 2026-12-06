@@ -14,8 +14,8 @@ common settings
 library
   import: settings
   hs-source-dirs: src
-  exposed-modules: Draw, Battle, Journey
-  c-sources: cbits/window.c, cbits/art.c, cbits/sound.c, cbits/plates.c, cbits/depth.c
+  exposed-modules: Draw, Battle, MapData, Journey
+  c-sources: cbits/window.c, cbits/art.c, cbits/sound.c, cbits/plates.c, cbits/depth.c, cbits/tilemap.c
   extra-libraries: user32, gdi32, winmm, msimg32, windowscodecs, ole32, uuid
 
 executable ashbell

@@ -35,7 +35,7 @@ main = do
   portable <- doesFileExist (beside </> "field.wav")
   sounds <- if portable then pure beside else takeDirectory <$> getDataFileName ("assets" </> "field.wav")
   dir <- getXdgDirectory XdgData "AshenRingChronicles"
-  let save = dir </> "historia.sav"
+  let save = dir </> "historia_2d.sav"
   saved <- catch (readMaybe <$> readFile' save) (\(_ :: IOException) -> pure Nothing)
   opened <- openWindow
   when (opened == 0) (fail "Could not create Ashen Ring Chronicles game window")

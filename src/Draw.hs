@@ -1,5 +1,5 @@
 module Draw
-  ( label, box, boxAlpha, actor, actorAlpha, vfx, weaponIcon
+  ( label, box, boxAlpha, actor, actorAlpha, vfx, weaponIcon, drawTile
   , backdrop, backdropAt, foreground, portrait
   ) where
 
@@ -13,6 +13,7 @@ foreign import ccall unsafe "art_actor" cActor :: CInt -> CInt -> CInt -> CInt -
 foreign import ccall unsafe "art_actor_alpha" cActorAlpha :: CInt -> CInt -> CInt -> CInt -> CInt -> CInt -> CInt -> IO ()
 foreign import ccall unsafe "art_vfx" cVfx :: CInt -> CInt -> CInt -> CInt -> CInt -> CInt -> IO ()
 foreign import ccall unsafe "art_weapon_icon" cWeaponIcon :: CInt -> CInt -> CInt -> CInt -> IO ()
+foreign import ccall unsafe "tile_draw" cTileDraw :: CInt -> CInt -> CInt -> CInt -> IO ()
 foreign import ccall unsafe "art_backdrop" cBackdrop :: CInt -> CInt -> IO ()
 foreign import ccall unsafe "art_plate" cPlate :: CInt -> CInt -> CInt -> IO CInt
 foreign import ccall unsafe "depth_back" cDepth :: CInt -> CInt -> CInt -> CInt -> IO ()
@@ -44,6 +45,9 @@ vfx kind x y color size frame = cVfx (i kind) (i x) (i y) (i color) (i size) (i 
 
 weaponIcon :: Int -> Int -> Int -> Bool -> IO ()
 weaponIcon kind x y sel = cWeaponIcon (i kind) (i x) (i y) (if sel then 1 else 0)
+
+drawTile :: Int -> Int -> Int -> Int -> IO ()
+drawTile tid sx sy frame = cTileDraw (i tid) (i sx) (i sy) (i frame)
 
 backdrop :: Int -> Int -> IO ()
 backdrop scene frame = backdropAt scene frame 480 340

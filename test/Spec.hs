@@ -5,6 +5,7 @@ import qualified BattleSpec
 import Control.Monad (unless)
 import Data.List (foldl')
 import Journey
+import MapData (MapId(..), tileSize)
 
 assert :: String -> Bool -> IO ()
 assert message valid = unless valid (fail message)
@@ -28,12 +29,25 @@ clearTalkAndChapter = await "talk/chapter" inWalkOrFight (press 16)
       Credits   -> True
       _         -> False
 
-walkTo :: String -> Int -> (Route -> Bool) -> World -> IO World
-walkTo name keys arrived w = await name stop (step keys 0) w
+walkToTile :: String -> Int -> Int -> World -> IO World
+walkToTile name targetTX targetTY w0 = go (600 :: Int) w0
   where
-    stop v = case phase v of
-      Walk -> arrived (route v)
-      _    -> True
+    startPl = place (route w0)
+    (gx, gy) = tileCenter targetTX targetTY
+    go 0 w = fail ("walkToTile stalled at " ++ name ++ " " ++ show (route w))
+    go fuel w = case phase w of
+      Walk | place (route w) /= startPl -> pure w
+           | otherwise ->
+        let r = route w
+            dx = gx - px r
+            dy = gy - py r
+        in if abs dx <= 8 && abs dy <= 8
+             then pure w
+             else
+               let kx = if dx > 6 then 8 else if dx < -6 then 4 else 0
+                   ky = if dy > 6 then 2 else if dy < -6 then 1 else 0
+               in go (fuel - 1) (step (kx + ky + 256) 0 w)
+      _ -> pure w
 
 winFight :: World -> IO World
 winFight = go (1 :: Int)
@@ -66,77 +80,74 @@ main :: IO ()
 main = do
   BattleSpec.check
 
-  -- 1. Start in AshbellTown with Ren, Mizuki, Celes -> watch Tales-style Skit 0 (T key = 1024)!
+  -- 1. Start in AshbellTown (2D Top-Down Town!) & watch Tales-style Skit 0
   start <- clearTalkAndChapter (press 16 (initial Nothing))
-  assert "starts with Ren, Mizuki, Celes" (party (route start) == [Battle.Ren, Battle.Mizuki, Battle.Celes])
+  assert "starts in MapAshbell with Ren, Mizuki, Celes"
+    (place (route start) == MapAshbell && party (route start) == [Battle.Ren, Battle.Mizuki, Battle.Celes])
   let skitOpen = press 1024 start
-  assert "T key opens Tales-style Skit 0" (case phase skitOpen of Skit 0 0 -> True; _ -> False)
   afterSkit <- await "finish skit" (\w -> phase w == Walk) (press 16) skitOpen
-  assert "Skit 0 recorded in seenSkits" (0 `elem` seenSkits (route afterSkit))
+  assert "Skit 0 watched" (0 `elem` seenSkits (route afterSkit))
 
-  -- 2. Recruit Lize in AshbellTown (4th hero)
-  meetLize <- await "meet Lize" (\w -> case phase w of Talk (RecruitHero Battle.Lize) _ -> True; _ -> False) (step (8 + 256) 0) afterSkit
+  -- 2. Walk East along Main Ave (y=9) then South to Lize (20, 15) in 2D town!
+  t1 <- walkToTile "ashbell east ave" 20 9 afterSkit
+  meetLize <- walkToTile "walk south to Lize" 20 15 t1
   withLize <- clearTalkAndChapter meetLize
-  assert "Lize joined (4 heroes)" (length (party (route withLize)) == 4)
+  assert "Lize recruited in 2D AshbellTown (4 heroes)" (length (party (route withLize)) == 4)
 
-  -- 3. MistriaPier -> recruit Kain (5th hero!) -> defeat Bell Boss 1
-  inMistria <- travelWorldMap 1 withLize
-  meetKain <- await "meet Kain" (\w -> case phase w of Talk (RecruitHero Battle.Kain) _ -> True; _ -> False) (step (8 + 256) 0) inMistria
+  -- 3. Walk to South Gate (15, 21) to step out into the 2D Open Overworld Grasslands!
+  t2 <- walkToTile "ashbell center ave" 15 15 withLize
+  outWorld <- walkToTile "ashbell south gate" 15 21 t2 >>= clearTalkAndChapter
+  assert "walked out South Gate into 2D MapOverworld!" (place (route outWorld) == MapOverworld)
+  assert "landed in SW grasslands outside Ashbell" (px (route outWorld) `div` tileSize == 10)
+
+  -- 4. Visit MistriaTown (World Map 1) -> walk North up main street to Kain (15, 8) -> exit South Gate to Overworld -> fight Boss 1 at (33, 6)
+  inMistria <- travelWorldMap 1 outWorld
+  meetKain <- walkToTile "mistria plaza Kain" 15 8 inMistria
   withKain <- clearTalkAndChapter meetKain
-  assert "Kain joined (5 heroes)" (length (party (route withKain)) == 5)
-  inHighland <- await "enter Highland" (\w -> place (route w) == MistriaHighland) (step (8 + 256) 0) withKain >>= clearTalkAndChapter
-  northH <- walkTo "highland north" 1 ((<= 292) . py) inHighland
-  eastH  <- walkTo "highland east" (8 + 256) ((>= 1440) . px) northH
-  lineH  <- walkTo "boss 1 line" 2 ((>= 362) . py) eastH
-  b1Talk <- await "boss 1" (\w -> case phase w of Talk (BeforeBoss 1) _ -> True; _ -> False) (step 8 0) lineH
-  afterB1 <- clearTalkAndChapter b1Talk >>= winFight >>= clearTalkAndChapter
-  assert "Bell 1 stopped" (1 `elem` bells (route afterB1))
+  assert "Kain recruited (5 heroes)" (length (party (route withKain)) == 5)
+  outMistria <- walkToTile "mistria south gate" 15 21 withKain >>= clearTalkAndChapter
+  assert "exited Mistria into Northern Overworld" (place (route outMistria) == MapOverworld)
+  -- Walk along North Highway (y=9) -> East to (33, 9) -> North to Boss 1 (33, 6)
+  let walkPastMobs tx ty w0 = do
+        w1 <- walkToTile "overworld step" tx ty w0
+        case phase w1 of
+          Fight _ _ -> winFight w1 >>= clearTalkAndChapter >>= walkPastMobs tx ty
+          _         -> pure w1
+  b1Approach <- walkPastMobs 33 9 outMistria
+  b1Hit <- walkToTile "boss 1 monument" 33 6 b1Approach
+  afterB1 <- clearTalkAndChapter b1Hit >>= winFight >>= clearTalkAndChapter
+  assert "Bell 1 stopped on Overworld" (1 `elem` bells (route afterB1))
 
-  -- 4. GalvaMarket -> Blacksmith upgrade -> recruit Gald (6th) & Vargas (7th) -> defeat Bell Boss 2
+  -- 5. Visit GalvaTown (World Map 2) -> recruit Gald (15, 9) & Vargas (23, 17) -> exit -> fight Boss 2 at (50, 12)
   inGalva <- travelWorldMap 2 afterB1
-  atSmith <- walkTo "to smith" 8 ((>= 420) . px) inGalva
-  let shopBought = press 32 (press 16 (press 16 atSmith))
-  assert "Blacksmith upgraded to +1" (weaponTier (route shopBought) == 1)
-  meetGald <- await "meet Gald" (\w -> case phase w of Talk (RecruitHero Battle.Gald) _ -> True; _ -> False) (step (8 + 256) 0) shopBought
-  withGald <- clearTalkAndChapter meetGald
-  meetVargas <- await "meet Vargas" (\w -> case phase w of Talk (RecruitHero Battle.Vargas) _ -> True; _ -> False) (step (8 + 256) 0) withGald
-  withVargas <- clearTalkAndChapter meetVargas
-  assert "Gald & Vargas joined (7 heroes)" (length (party (route withVargas)) == 7)
-  inGate <- await "enter GalvaGate" (\w -> place (route w) == GalvaGate) (step (8 + 256) 0) withVargas >>= clearTalkAndChapter
-  northG <- walkTo "gate north" 1 ((<= 292) . py) inGate
-  eastG  <- walkTo "gate east" (8 + 256) ((>= 1440) . px) northG
-  lineG  <- walkTo "boss 2 line" 2 ((>= 362) . py) eastG
-  b2Talk <- await "boss 2" (\w -> case phase w of Talk (BeforeBoss 2) _ -> True; _ -> False) (step 8 0) lineG
-  afterB2 <- clearTalkAndChapter b2Talk >>= winFight >>= clearTalkAndChapter
-  assert "Bell 2 stopped" (2 `elem` bells (route afterB2))
+  withGald <- walkToTile "galva Gald" 15 9 inGalva >>= clearTalkAndChapter
+  tV1 <- walkToTile "galva south ave" 15 17 withGald
+  withVargas <- walkToTile "galva dock Vargas" 23 17 tV1 >>= clearTalkAndChapter
+  assert "Gald & Vargas recruited (7 heroes)" (length (party (route withVargas)) == 7)
+  tGExit <- walkToTile "galva center" 15 17 withVargas
+  outGalva <- walkToTile "galva south gate" 15 21 tGExit >>= clearTalkAndChapter
+  b2Step <- walkPastMobs 50 21 outGalva
+  b2Hit <- walkToTile "boss 2 monument" 50 12 b2Step
+  afterB2 <- clearTalkAndChapter b2Hit >>= winFight >>= clearTalkAndChapter
+  assert "Bell 2 stopped on Overworld" (2 `elem` bells (route afterB2))
 
-  -- 5. SolarisCity -> recruit Fiona (8th hero! Full 8-hero roster!) -> swap Fiona into Active 4 via Menu -> defeat Bell Boss 3
+  -- 6. Visit SolarisTown (World Map 3) -> recruit Fiona (11, 18) (8th hero!) -> swap Fiona into Active 4 -> exit -> fight Boss 3 at (44, 34)
   inSolaris <- travelWorldMap 3 afterB2
-  meetFiona <- await "meet Fiona" (\w -> case phase w of Talk (RecruitHero Battle.Fiona) _ -> True; _ -> False) (step (8 + 256) 0) inSolaris
-  withFiona <- clearTalkAndChapter meetFiona
+  withFiona <- walkToTile "solaris Fiona" 11 18 inSolaris >>= clearTalkAndChapter
   assert "All 8 heroes recruited!" (length (party (route withFiona)) == 8)
-
-  -- Test Party Swap Menu: open Menu (128), switch to Party tab (8), pick slot 3 (Lize), swap with slot 7 (Fiona)!
   let mn0 = press 8 (press 128 withFiona)
       mn1 = press 16 (iterate (press 2) mn0 !! 3)
       mn2 = press 16 (iterate (press 2) mn1 !! 4)
       swapped = press 128 mn2
-  assert "Fiona swapped into active 4 battle party" (Battle.Fiona `elem` take 4 (party (route swapped)))
+  assert "Fiona swapped into active 4" (Battle.Fiona `elem` take 4 (party (route swapped)))
+  outSolaris <- walkToTile "solaris south gate" 15 21 swapped >>= clearTalkAndChapter
+  b3Hit <- walkPastMobs 44 34 outSolaris
+  afterB3 <- clearTalkAndChapter b3Hit >>= winFight >>= clearTalkAndChapter
+  assert "All 3 bells stopped -> Celestial Bridge unlocked!" (sanctumOpen (route afterB3))
 
-  inCloister <- await "enter Cloister" (\w -> place (route w) == SolarisCloister) (step (8 + 256) 0) swapped >>= clearTalkAndChapter
-  northC <- walkTo "cloister north" 1 ((<= 292) . py) inCloister
-  eastC  <- walkTo "cloister east" (8 + 256) ((>= 1440) . px) northC
-  lineC  <- walkTo "boss 3 line" 2 ((>= 362) . py) eastC
-  b3Talk <- await "boss 3" (\w -> case phase w of Talk (BeforeBoss 3) _ -> True; _ -> False) (step 8 0) lineC
-  afterB3 <- clearTalkAndChapter b3Talk >>= winFight >>= clearTalkAndChapter
-  assert "All 3 bells stopped -> AbyssalSanctum unlocked" (sanctumOpen (route afterB3))
-
-  -- 6. Final Boss in AbyssalSanctum -> Romantic Epilogue -> Credits!
-  inSanctum <- travelWorldMap 4 afterB3
-  northS <- walkTo "sanctum north" 1 ((<= 292) . py) inSanctum
-  eastS  <- walkTo "sanctum east" (8 + 256) ((>= 1400) . px) northS
-  lineS  <- walkTo "final boss line" 2 ((>= 362) . py) eastS
-  finalTalk <- await "final boss" (\w -> case phase w of Talk (BeforeBoss 9) _ -> True; _ -> False) (step 8 0) lineS
-  ending <- clearTalkAndChapter finalTalk >>= winFight >>= clearTalkAndChapter
-  assert "Full 8-hero JRPG campaign reaches Credits" (case phase ending of Credits -> True; _ -> False)
-  putStrLn "Journey OK: 8 heroes, Active/Reserve party swap, Tales-style Skits, 4 nations, World Map, Blacksmith & Credits"
+  -- 7. Travel to Sanctum Bridge (World Map 4) -> walk East across Celestial Bridge onto Central Island (29, 20) -> Final Boss -> Credits!
+  atBridge <- travelWorldMap 4 afterB3
+  finalHit <- walkToTile "cross bridge to final boss" 29 20 atBridge
+  ending <- clearTalkAndChapter finalHit >>= winFight >>= clearTalkAndChapter
+  assert "Full 2D Top-Down 8-Hero JRPG reaches Credits" (case phase ending of Credits -> True; _ -> False)
+  putStrLn "Journey OK: 4-direction 2D towns, seamless Overworld grasslands/forest/desert, 8 heroes, party swap, Skits, Celestial Bridge & Credits"

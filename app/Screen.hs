@@ -8,6 +8,7 @@ import Control.Monad (forM_, when)
 import Data.List (find, sortOn)
 import Draw
 import Journey
+import MapData (MapId(..), SignBoard(..), mapDims, mapSigns, tileAt, tileSize)
 
 ink, deep, gold, paper, soft, sea, vermilion, cyan :: Int
 ink       = 0x121f2b
@@ -46,14 +47,14 @@ renderTitle w = do
   label 60 117 62 paper "蒼鐘のイストリア"
   box 64 202 350 2 gold
   label 64 218 18 paper "何でも屋の幼馴染ふたりと、八人の仲間が抗う大陸叙事詩。"
-  label 64 248 15 soft "全8名パーティ（4名編成・入替自由）／ テイルズ風スキット"
-  label 64 276 14 sea  "ロマサガ3式半透明コマンドバトル ／ 四国フリーワールドマップ"
+  label 64 248 15 soft "見下ろし2D街＆広大フィールド ／ 全8名パーティ（4名入替）"
+  label 64 276 14 sea  "ロマサガ3式半透明バトル ／ テイルズ風スキット（Tキー）"
   let option y ix txt = do
         box 64 y 230 39 (if titleChoice w == ix then gold else ink)
         label 82 (y + 5) 21 (if titleChoice w == ix then ink else soft) txt
   option 344 0 "はじめから"
   when (checkpoint w /= Nothing) (option 390 1 "つづきから")
-  footer "↑↓ 選択   Z 決定   Q 世界地図   T スキット   C/Tab 編成・陣形" w
+  footer "↑↓←→ 自由移動   Z 決定   T スキット   Q 世界地図   C/Tab 8人編成" w
 
 renderChapter :: Place -> Int -> Int -> IO ()
 renderChapter loc timer t = do
@@ -82,10 +83,10 @@ renderWorldMap w sel = do
     let isSel = i == (sel `mod` length worldNodes)
         locked = mnNeed3 n && not (sanctumOpen r)
         cleared = case mnPlace n of
-          MistriaPier -> 1 `elem` bells r
-          GalvaMarket -> 2 `elem` bells r
-          SolarisCity -> 3 `elem` bells r
-          _           -> False
+          MapMistria -> 1 `elem` bells r
+          MapGalva   -> 2 `elem` bells r
+          MapSolaris -> 3 `elem` bells r
+          _          -> False
         x = mnX n; y = mnY n
         pulse = if isSel then (t `div` 5) `mod` 4 else 0
         dotCol | locked  = 0x607080
@@ -109,41 +110,173 @@ renderWorldMap w sel = do
     (if lockedCur then "【封印中】北・東・南の三国の『蒼鐘』をすべて停止すると渡航できます！" else mnDesc cur)
   label 646 490 14 cyan "←→↑↓ 行先選択   Z 渡航   X/Q 戻る"
 
+-- ============================================================================
+-- TRUE 2D TOP-DOWN TILEMAP EXPLORATION (4-Direction Free Camera & Buildings!)
+-- ============================================================================
+
 renderWalk :: World -> IO ()
 renderWalk w = do
   let r = route w
       loc = place r
       t = clock w
-      (nation, areaName, _, sc) = placeInfo loc
-      camX = max 0 (min (worldWidth - 960) (px r - 480))
-  backdropAt sc t camX (py r)
-  renderFieldWorld w camX sc
-  foreground sc t camX (py r)
-  boxAlpha 16 14 256 54 ink 225
-  box 16 14 4 54 gold
-  label 32 18 13 gold (nation ++ (if isTown loc then "  [街]" else "  [街道・遺跡]"))
-  label 32 36 21 paper areaName
-  boxAlpha 284 14 392 42 ink 220
-  label 296 18 14 gold ("目的：" ++ take 24 (objectiveText r))
-  label 296 36 13 sea ("所持金 " ++ show (crowns r) ++ "C   武具 +" ++ show (weaponTier r) ++ "   仲間 " ++ show (length (party r)) ++ "/8")
-  renderMiniMap r
-  -- Tales-style Skit Notification Pill at bottom-left!
+      (mw, mh) = mapDims loc
+      mapW = mw * tileSize
+      mapH = mh * tileSize
+      camX = max 0 (min (mapW - 960) (px r - 480))
+      camY = max 0 (min (mapH - 540) (py r - 270))
+      (nation, areaName, _, _) = placeInfo loc
+
+  -- 1. Render visible 2D Tilemap viewport
+  renderTileMap loc (sanctumOpen r) camX camY t
+
+  -- 2. Render Shop & Town Signboards
+  forM_ (mapSigns loc) $ \sb -> do
+    let sxScr = sbX sb * tileSize - camX
+        syScr = sbY sb * tileSize - camY + 12
+    when (sxScr >= -120 && sxScr <= 1040 && syScr >= -40 && syScr <= 540) $ do
+      boxAlpha sxScr syScr 86 22 0x101c28 215
+      box sxScr syScr 86 2 (sbColor sb)
+      label (sxScr + 6) (syScr + 3) 13 (sbColor sb) (sbText sb)
+
+  -- 3. Render Y-sorted Relics, NPCs, 2D Roaming Monsters, and 4-Hero Caterpillar Party!
+  renderEntities2D w camX camY
+
+  -- 4. Top-Left Location Card
+  boxAlpha 14 12 248 52 ink 220
+  box 14 12 4 52 gold
+  label 28 16 12 gold (nation ++ if isTown loc then "  [街]" else "  [オープンフィールド]")
+  label 28 34 20 paper areaName
+
+  -- 5. Top-Center Objective & Crowns
+  boxAlpha 272 12 430 42 ink 215
+  label 284 16 13 gold ("目的：" ++ take 28 (objectiveText r))
+  label 284 34 12 sea ("所持金 " ++ show (crowns r) ++ "C   武具 +" ++ show (weaponTier r) ++ "   仲間 " ++ show (length (party r)) ++ "/8   蒼鐘 " ++ show (length (bells r)) ++ "/3")
+
+  -- 6. Real 2D Top-Down Mini-Map (top-right!)
+  renderMiniMap2D r
+
+  -- 7. Tales-style Skit Notification Pill
   case availableSkit r of
     Just sk -> do
       let pulse = (t `div` 12) `mod` 2
-      boxAlpha 18 456 320 36 (if pulse == 0 then 0x1a3652 else 0x12263c) 235
-      box 18 456 4 36 gold
-      box 18 456 320 1 gold
-      label 30 464 15 gold ("[T] スキット：「" ++ skTitle sk ++ "」")
+      boxAlpha 16 456 320 36 (if pulse == 0 then 0x1a3652 else 0x12263c) 235
+      box 16 456 4 36 gold
+      box 16 456 320 1 gold
+      label 28 464 15 gold ("[T] スキット：「" ++ skTitle sk ++ "」")
     Nothing -> pure ()
+
   let prompt
         | Just npc <- nearNpc r = "Z / Enter   " ++ npcName npc
-        | nearLamp r            = "Z / Enter   導灯に火を移す（＋30C）"
-        | nearRelic r           = "Z / Enter   古の星核片を調べる（全員HP＋15）"
-        | otherwise             = "矢印/WASD 移動   Shift ダッシュ   Q 世界地図   C/Tab 8人編成・陣形"
+        | Just _   <- nearRelic r = "Z / Enter   古の星核片を調べる（全員HP＋15＆40C）"
+        | otherwise = "↑↓←→/WASD 自由移動   Shift ダッシュ   Q 世界地図   C/Tab 8人編成・陣形"
   footer prompt w
 
--- Tales-Style Skit Overlay (Dynamic Multi-Portrait Banter!)
+renderTileMap :: Place -> Bool -> Int -> Int -> Int -> IO ()
+renderTileMap loc sOpen camX camY frame = do
+  let (mw, mh) = mapDims loc
+      tx0 = max 0 (camX `div` tileSize)
+      ty0 = max 0 (camY `div` tileSize)
+      tx1 = min (mw - 1) ((camX + 960) `div` tileSize + 1)
+      ty1 = min (mh - 1) ((camY + 540) `div` tileSize + 1)
+  forM_ [ty0 .. ty1] $ \ty ->
+    forM_ [tx0 .. tx1] $ \tx -> do
+      let tid = tileAt loc sOpen tx ty
+      drawTile tid (tx * tileSize - camX) (ty * tileSize - camY) frame
+
+renderEntities2D :: World -> Int -> Int -> IO ()
+renderEntities2D w camX camY = do
+  let r = route w
+      loc = place r
+      t = clock w
+      toScrX x = x - camX
+      toScrY y = y - camY
+      relicItems =
+        [ let (rx, ry) = tileCenter tx ty
+          in (ry, whenVis (toScrX rx) (toScrY ry) $ do
+               drawRelic (toScrX rx) (toScrY ry) t
+               when (nearPoint r (rx, ry) 60) $ drawPrompt (toScrX rx) (toScrY ry - 44) "Z 調べる" t)
+        | loc == MapOverworld
+        , (rid, tx, ty) <- overworldRelics
+        , rid `notElem` relics r
+        ]
+      npcItems =
+        [ (npcY n, whenVis (toScrX (npcX n)) (toScrY (npcY n)) $ do
+            actor (npcActor n) (toScrX (npcX n)) (toScrY (npcY n)) (-64) 0 (t + 11)
+            when (nearPoint r (npcX n, npcY n) 72) $
+              drawPrompt (toScrX (npcX n)) (toScrY (npcY n) - 74) ("Z " ++ npcName n) t)
+        | n <- fieldNpcs r
+        ]
+      enemyItems =
+        [ (sy e, whenVis (toScrX (sx e)) (toScrY (sy e)) $ do
+            let sc = if sBoss e then 88 else 64
+            actor (8 + sKind e) (toScrX (sx e)) (toScrY (sy e)) sc 0 (t + ident e * 19))
+        | e <- symbols r t
+        ]
+      active4 = take 4 (party r)
+      tr = trail w
+      pose = if dashing w then 5 else if moving w then 1 else 0
+      heroPos idx =
+        if idx == 0 then (px r, py r, facing w)
+        else
+          let want = idx * 9
+          in if length tr > want
+               then tr !! want
+               else (px r - facing w * (idx * 24), py r, facing w)
+      playerItems =
+        [ let (hx, hy, hf) = heroPos idx
+              sxScr = toScrX hx
+              syScr = toScrY hy
+          in (hy, whenVis sxScr syScr $ do
+               actor (heroActorId hid) sxScr syScr (hf * 66) pose (t + idx * 6))
+        | (idx, hid) <- zip [0..] active4
+        ]
+  forM_ (sortOn fst (relicItems ++ npcItems ++ enemyItems ++ playerItems)) snd
+  where
+    whenVis sx sy act = when (sx >= -96 && sx <= 1056 && sy >= -96 && sy <= 636) act
+
+-- Real 2D Top-Down Mini-Map (shows water, roads, buildings, towns, monsters, player!)
+renderMiniMap2D :: Route -> IO ()
+renderMiniMap2D r = do
+  let loc = place r
+      (mw, mh) = mapDims loc
+      sOpen = sanctumOpen r
+      cell = if loc == MapOverworld then 3 else 4
+      mmW = mw * cell
+      mmH = mh * cell
+      ox = 946 - mmW
+      oy = 12
+  boxAlpha (ox - 4) (oy - 4) (mmW + 8) (mmH + 8) 0x0a1420 220
+  box (ox - 4) (oy - 4) (mmW + 8) 2 gold
+  forM_ [0 .. mh - 1] $ \ty ->
+    forM_ [0 .. mw - 1] $ \tx -> do
+      let tid = tileAt loc sOpen tx ty
+          col = case tid of
+            3  -> 0x1e6080
+            1  -> 0xb59b70
+            2  -> 0x7c8e9c
+            4  -> 0xd4a36a
+            5  -> 0x1e4d30
+            6  -> 0xd8b46c
+            7  -> 0x4b5a66
+            8  -> 0x5c7288
+            11 -> 0xb84848
+            12 -> 0x3b6c94
+            13 -> 0xffd27a
+            14 -> 0x7ce6f0
+            15 -> 0xffd86b
+            _  -> 0x3b7a4c
+      box (ox + tx * cell) (oy + ty * cell) cell cell col
+  -- Monsters on minimap
+  forM_ (symbols r 0) $ \e -> do
+    let ex = ox + (sx e `div` tileSize) * cell
+        ey = oy + (sy e `div` tileSize) * cell
+    box ex ey (if sBoss e then cell + 2 else cell) (if sBoss e then cell + 2 else cell) vermilion
+  -- Player dot (bright white-gold)
+  let ptx = ox + (px r `div` tileSize) * cell
+      pty = oy + (py r `div` tileSize) * cell
+  box (ptx - 1) (pty - 1) (cell + 2) (cell + 2) 0xffffff
+
+-- Tales-Style Skit Overlay
 renderSkit :: World -> Int -> Int -> IO ()
 renderSkit _ sid idx = case find ((== sid) . skId) allSkits of
   Nothing -> pure ()
@@ -156,11 +289,9 @@ renderSkit _ sid idx = case find ((== sid) . skId) allSkits of
         totalW = nC * cardW + max 0 (nC - 1) * gap
         startX = (960 - totalW) `div` 2
     boxAlpha 0 0 960 540 0x07111c 195
-    -- Skit Title Banner
     boxAlpha 220 26 520 38 0x12263e 235
     box 220 26 520 2 gold
     label 246 34 18 gold ("✦ スキット  ／  「" ++ skTitle sk ++ "」")
-    -- Tales-style Character Face-Boxes across upper middle
     forM_ (zip [0..] cast) $ \(i, hid) -> do
       let cx = startX + i * (cardW + gap)
           isSpk = hid == skSpeaker curLine
@@ -174,7 +305,6 @@ renderSkit _ sid idx = case find ((== sid) . skId) allSkits of
       portrait (heroActorId hid) (cx + 12) (cy + 8) (cardW - 24) (if isSpk then 255 else 155) True
       boxAlpha cx (cy + 176) cardW 34 0x0a1624 235
       label (cx + 14) (cy + 183) 17 (if isSpk then gold else soft) (heroName hid)
-    -- Skit Dialogue Box
     boxAlpha 48 338 864 166 0x0e1d2e 242
     box 48 338 864 2 gold
     box 64 354 4 28 vermilion
@@ -182,97 +312,6 @@ renderSkit _ sid idx = case find ((== sid) . skId) allSkits of
     label 74 394 20 paper (skLine1 curLine)
     label 74 430 18 soft (skLine2 curLine)
     label 670 472 15 soft (show (idx + 1) ++ " / " ++ show (length (skLines sk)) ++ "     Z 次へ   X 閉じる")
-
-renderMiniMap :: Route -> IO ()
-renderMiniMap r = do
-  let mx = 688; my = 14; mw = 256; mh = 42
-      toMap x = mx + 12 + (x * (mw - 24)) `div` worldWidth
-  boxAlpha mx my mw mh ink 225
-  box mx my mw 1 deep
-  label (mx + 10) (my + 4) 11 soft "AREA MAP (1800m)"
-  box (mx + 12) (my + 26) (mw - 24) 3 deep
-  case lampPosition (place r) of
-    Just (lx, _) -> box (toMap lx - 3) (my + 22) 6 10 (if place r `elem` lights r then gold else soft)
-    Nothing -> pure ()
-  case relicPosition (place r) of
-    Just (rx, _) | place r `notElem` relics r -> box (toMap rx - 2) (my + 23) 5 8 cyan
-    _ -> pure ()
-  forM_ (fieldNpcs r) $ \n ->
-    box (toMap (npcX n) - 2) (my + 22) 5 9 sea
-  forM_ (symbols r 0) $ \e ->
-    box (toMap (sx e) - 2) (my + 23) (if sBoss e then 7 else 4) (if sBoss e then 8 else 6) vermilion
-  box (toMap (px r) - 3) (my + 21) 6 12 paper
-
-renderFieldWorld :: World -> Int -> Int -> IO ()
-renderFieldWorld w camX _ = do
-  let r = route w
-      loc = place r
-      t = clock w
-      toScr x = x - camX
-      lampItems = case lampPosition loc of
-        Just (lx, ly) ->
-          [(ly, whenVisible (toScr lx) $ do
-            drawLamp (toScr lx) ly (loc `elem` lights r) t
-            when (nearLamp r) $ drawPrompt (toScr lx) (ly - 72) "Z 点灯" t)]
-        Nothing -> []
-      relicItems = case relicPosition loc of
-        Just (rx, ry) | loc `notElem` relics r ->
-          [(ry, whenVisible (toScr rx) $ do
-            drawRelic (toScr rx) ry t
-            when (nearRelic r) $ drawPrompt (toScr rx) (ry - 46) "Z 調べる" t)]
-        _ -> []
-      npcItems =
-        [ (npcY n, whenVisible (toScr (npcX n)) $ do
-            let sc = perspective (npcY n) (if npcActor n < 8 then 75 else 72)
-            actor (npcActor n) (toScr (npcX n)) (npcY n) (-sc) 0 (t + 11)
-            when (nearPoint r (npcX n, npcY n) 76) $
-              drawPrompt (toScr (npcX n)) (npcY n - 92) ("Z " ++ npcName n) t)
-        | n <- fieldNpcs r
-        ]
-      enemyItems =
-        [ (sy e, whenVisible (toScr (sx e)) $ do
-            let baseS = if sBoss e then 106 else 74
-                sc = perspective (sy e) baseS
-            actor (8 + sKind e) (toScr (sx e)) (sy e) sc 0 (t + ident e * 19))
-        | e <- symbols r t
-        ]
-      -- Active 4-Hero Caterpillar Walk!
-      active4 = take 4 (party r)
-      tr = trail w
-      pose = if dashing w then 5 else if moving w then 1 else 0
-      heroPos idx =
-        if idx == 0 then (px r, py r, facing w)
-        else
-          let want = idx * 10
-          in if length tr > want
-               then tr !! want
-               else (px r - facing w * (idx * 32), py r + (idx `mod` 2) * 6 - 3, facing w)
-      playerItems =
-        [ let (hx, hy, hf) = heroPos idx
-              sc = perspective hy (if idx == 0 then 77 else 74)
-              sxScr = toScr hx
-          in (hy, whenVisible sxScr $ do
-               when (moving w && (t + idx * 5) `mod` 14 < 10) $
-                 vfx 6 sxScr (hy + 2) sea (if dashing w then 22 else 15) (t + idx * 5)
-               actor (heroActorId hid) sxScr hy (hf * sc) pose (t + idx * 6))
-        | (idx, hid) <- zip [0..] active4
-        ]
-      exitItems =
-        [ (370, when (toScr (worldWidth - 60) < 980) $
-            label (toScr (worldWidth - 150)) 330 16 gold
-              (case eastExit loc of
-                 Just nextP -> let (_, n, _, _) = placeInfo nextP in n ++ " →"
-                 Nothing    -> "世界地図へ →"))
-        , (370, when (toScr 60 > -40) $
-            label (toScr 24) 330 16 cyan
-              (case westExit loc of
-                 Just prevP -> let (_, n, _, _) = placeInfo prevP in "← " ++ n
-                 Nothing    -> "← 世界地図へ"))
-        ]
-  forM_ (sortOn fst (lampItems ++ relicItems ++ npcItems ++ enemyItems ++ playerItems ++ exitItems)) snd
-  where
-    perspective y base = base * (570 + y) `div` 925
-    whenVisible sxScr act = when (sxScr >= -120 && sxScr <= 1080) act
 
 renderShop :: World -> Int -> IO ()
 renderShop w sel = do
@@ -297,7 +336,6 @@ renderShop w sel = do
   btn 316 1 "店を出る" paper
   footer "↑ ↓ 選択     Z / Enter 決定     X 戻る" w
 
--- 8-Hero Active/Reserve Swap & Formation Menu!
 renderMenu :: World -> Int -> Int -> Maybe Int -> IO ()
 renderMenu w tab sel mSwap = do
   let r = route w
@@ -308,7 +346,6 @@ renderMenu w tab sel mSwap = do
   label 50 36 19 gold "銀星堂・旅の記録  ／  陣形変更 ＆ 8人パーティ入れ替え"
   label 606 40 13 cyan "←→ で左(陣形)／右(メンバー入替)を切替"
 
-  -- LEFT: Synopsis + 4 Formations
   box 50 70 400 134 deep
   box 50 70 3 134 gold
   forM_ (zip [0..] (synopsisText r)) $ \(i, line) ->
@@ -325,9 +362,8 @@ renderMenu w tab sel mSwap = do
       (formationName fm ++ if isCur then "  【装備中】" else "")
     label 64 (fy + 26) 12 soft (formationDesc fm)
 
-  -- RIGHT: Up to 8 Party Members (Slots 1-4 = Active Battle, Slots 5-8 = Reserve!)
   label 470 70 15 (if tab == 1 then gold else soft)
-    ("パーティ編成（上4名＝戦闘参加 ／ 下4名＝控え   Zで2人選んで入替）")
+    "パーティ編成（上4名＝戦闘参加 ／ 下4名＝控え   Zで2人選んで入替）"
   forM_ (zip [0..] (party r)) $ \(i, hid) -> do
     let py0 = 96 + i * 48
         isActive4 = i < 4
@@ -392,9 +428,7 @@ renderTalk w story n = do
       leftWho = case speakerId of
         Just sid | sid /= 1 -> sid
         _                   -> 0
-      rightWho = case speakerId of
-        Just 1 -> 1
-        _      -> 1
+      rightWho = 1
       leftActive  = speakerId == Just leftWho
       rightActive = speakerId == Just rightWho
   when (story /= Prologue && story /= SanctumUnlock) $ do
@@ -459,24 +493,3 @@ drawRelic x y frame = do
   box (x - 12) (y - 18) 24 4 gold
   box (x - 3) (y - 13) 6 6 (if glow == 0 then paper else cyan)
   vfx 6 x y cyan 18 frame
-
-drawLamp :: Int -> Int -> Bool -> Int -> IO ()
-drawLamp x y lit frame = do
-  let tile dx dy w h color = box (x + dx) (y + dy) w h color
-      glass = if lit then 0xffc357 else 0x48636b
-  tile (-10) (-3) 22 5 0x26303a
-  tile (-8) (-6) 16 5 0x58473f
-  tile (-4) (-37) 8 32 0x403e42
-  tile (-1) (-35) 2 29 0x93745c
-  tile (-9) (-35) 18 4 0x534b49
-  tile (-11) (-53) 22 18 0x2b3440
-  tile (-8) (-51) 6 13 glass
-  tile 1 (-51) 7 13 glass
-  tile 2 (-50) 2 9 (if lit then 0xffeba6 else 0x849da2)
-  when lit $ do
-    tile (-5) (-42 - (frame `div` 9 `mod` 2)) 2 3 0xfff8bd
-    tile 3 (-44) 3 6 0xffe998
-  tile (-13) (-55) 26 3 0x625246
-  tile (-10) (-57) 20 2 0xb68c61
-  tile (-6) (-59) 12 2 0x806a51
-  tile (-2) (-63) 4 5 0xc39a62

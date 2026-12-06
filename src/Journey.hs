@@ -6,30 +6,23 @@ import Battle
   )
 import Data.Bits ((.&.))
 import Data.List (find, nub)
+import MapData
+  ( MapId(..), WarpPoint(..), isWalkable, mapBiomeBattleScene
+  , mapDims, mapWarps, tileAt, tileSize
+  )
 
-data Place
-  = AshbellTown      -- 西：灰鐘自由市（何でも屋《銀星堂》の拠点・リゼ加入）
-  | AshbellLevee     -- 西：灰鐘・河岸の海道
-  | MistriaPier      -- 北：翠霧の公国・古桟橋（カイン離反＆加入）
-  | MistriaHighland  -- 北：翠霧の高原街道（第一の蒼鐘ボス）
-  | GalvaMarket      -- 東：鉄鎖国ガルヴァ・沈み市場（ガルド＆バルガス加入）
-  | GalvaGate        -- 東：ガルヴァ大水門（第二の蒼鐘ボス）
-  | SolarisCity      -- 南：白砂の学術都市ソラリス（フィオナ加入）
-  | SolarisCloister  -- 南：ソラリス・星鐘回廊（第三の蒼鐘ボス）
-  | AbyssalSanctum   -- 中央：深淵の七鐘聖域（帝国審問官・最終決戦）
-  deriving (Eq, Ord, Read, Show, Enum, Bounded)
+type Place = MapId
 
 data Route = Route
   { place        :: Place
   , px           :: Int
   , py           :: Int
-  , party        :: [HeroId]     -- First 4 = Active Battle Party, Rest = Reserve (up to 8!)
+  , party        :: [HeroId]     -- First 4 = Active Battle Party, Rest = Reserve (up to 8)
   , formation    :: Formation
   , learned      :: [Move]
   , beaten       :: [Int]
   , bells        :: [Int]        -- 1=Mistria, 2=Galva, 3=Solaris
-  , lights       :: [Place]
-  , relics       :: [Place]
+  , relics       :: [Int]        -- Collected overworld relic IDs
   , visited      :: [Place]
   , seenSkits    :: [Int]        -- IDs of watched Tales-style Skits
   , crowns       :: Int
@@ -41,8 +34,7 @@ data Story
   | AshbellIntro
   | NpcStory Place
   | InnStory
-  | LampStory Place
-  | RelicStory Place
+  | RelicStory Int
   | RecruitHero HeroId
   | BeforeBoss Int
   | AfterBoss Int
@@ -59,20 +51,20 @@ data SkitLine = SkitLine
 data SkitDef = SkitDef
   { skId      :: Int
   , skTitle   :: String
-  , skCast    :: [HeroId]        -- Up to 4 portraits displayed in the Tales-style skit box
+  , skCast    :: [HeroId]
   , skCond    :: Route -> Bool
   , skLines   :: [SkitLine]
   }
 
 data Phase
   = Title
-  | Chapter Place Int            -- Region title card
-  | WorldMap Int                 -- Interactive Continental World Map
+  | Chapter Place Int
+  | WorldMap Int
   | Walk
-  | Shop Int                     -- Blacksmith / Weapon Forging
-  | Menu Int Int (Maybe Int)     -- tab (0=Formation, 1=PartySwap), cursor, selectedSwapIdx
+  | Shop Int
+  | Menu Int Int (Maybe Int)
   | Talk Story Int
-  | Skit Int Int                 -- skitId, lineIdx
+  | Skit Int Int
   | Fight Int Battle
   | Fallen Int
   | Credits
@@ -114,6 +106,8 @@ data Npc = Npc
 
 data MapNode = MapNode
   { mnPlace  :: Place
+  , mnDestTX :: Int
+  , mnDestTY :: Int
   , mnNation :: String
   , mnTitle  :: String
   , mnDesc   :: String
@@ -122,35 +116,36 @@ data MapNode = MapNode
   , mnNeed3  :: Bool
   }
 
-worldWidth :: Int
-worldWidth = 1800
+tileCenter :: Int -> Int -> (Int, Int)
+tileCenter tx ty = (tx * tileSize + tileSize `div` 2, ty * tileSize + 36)
 
 worldNodes :: [MapNode]
 worldNodes =
-  [ MapNode AshbellTown    "西：灰鐘自由市"       "灰鐘自由市・広場"     "何でも屋《銀星堂》の拠点。鍛冶屋・宿屋・リゼ。"   236 248 False
-  , MapNode MistriaPier    "北：翠霧の公国"       "ミストリア・古桟橋"   "帝国軍が封鎖する霧の港。元諜報員カインと第一の鐘。" 540 126 False
-  , MapNode GalvaMarket    "東：鉄鎖国ガルヴァ"   "ガルヴァ・沈み市場"   "強制徴用が続く鉄の都。老槍ガルド＆海賊バルガス。"   758 212 False
-  , MapNode SolarisCity    "南：学術都市ソラリス" "ソラリス・オアシス"   "星見の都。帝国計画の闇を知る魔導士フィオナ。"     544 412 False
-  , MapNode AbyssalSanctum "中央：蒼海の大渦"     "深淵の七鐘聖域"       "三つの蒼鐘を止めた先に待つ、帝国審問官との決戦。" 486 262 True
+  [ MapNode MapAshbell   15 18 "西：灰鐘自由市"       "灰鐘自由市"         "何でも屋《銀星堂》・宿屋・鍛冶屋・リゼ。"         236 248 False
+  , MapNode MapMistria   15 18 "北：翠霧の公国"       "翠霧の街ミストリア" "霧と運河の街。元諜報員カインと北の蒼鐘遺跡。"     540 126 False
+  , MapNode MapGalva     15 18 "東：鉄鎖国ガルヴァ"   "城塞都市ガルヴァ"   "鋼鉄と鍛冶の街。老槍ガルド＆海賊バルガス。"       758 212 False
+  , MapNode MapSolaris   15 18 "南：学術都市ソラリス" "白砂の都ソラリス"   "オアシスと星見の都。銀髪魔導士フィオナ。"         544 412 False
+  , MapNode MapOverworld 24 20 "中央：蒼海の大渦"     "深淵の七鐘聖域"     "三つの蒼鐘を停止すると架かる光の橋の先の決戦地。" 486 262 True
   ]
 
 initialRoute :: Route
-initialRoute = Route
-  { place      = AshbellTown
-  , px         = 220
-  , py         = 375
-  , party      = [Ren, Mizuki, Celes]
-  , formation  = FerryLine
-  , learned    = []
-  , beaten     = []
-  , bells      = []
-  , lights     = []
-  , relics     = []
-  , visited    = [AshbellTown]
-  , seenSkits  = []
-  , crowns     = 90
-  , weaponTier = 0
-  }
+initialRoute =
+  let (sx0, sy0) = tileCenter 6 8
+  in Route
+      { place      = MapAshbell
+      , px         = sx0
+      , py         = sy0
+      , party      = [Ren, Mizuki, Celes]
+      , formation  = FerryLine
+      , learned    = []
+      , beaten     = []
+      , bells      = []
+      , relics     = []
+      , visited    = [MapAshbell]
+      , seenSkits  = []
+      , crowns     = 90
+      , weaponTier = 0
+      }
 
 initial :: Maybe Route -> World
 initial saved = World
@@ -167,46 +162,42 @@ initial saved = World
   }
 
 placeInfo :: Place -> (String, String, String, Int)
-placeInfo AshbellTown     = ("灰鐘自由市",     "灰鐘自由市・広場",     "何でも屋《銀星堂》と危なっかしい依頼", 1)
-placeInfo AshbellLevee    = ("灰鐘自由市",     "河岸の海道",           "灰化が始まった辺境の街道",             2)
-placeInfo MistriaPier     = ("翠霧の公国",     "霧の古桟橋",           "帝国軍の封鎖線と離反者カイン",         3)
-placeInfo MistriaHighland = ("翠霧の公国",     "翠霧の高原街道",       "第一の蒼鐘が唸る霧の峡谷",             4)
-placeInfo GalvaMarket     = ("鉄鎖国ガルヴァ", "沈み市場の石段",       "老槍ガルドと自由海賊バルガス",         5)
-placeInfo GalvaGate       = ("鉄鎖国ガルヴァ", "ガルヴァ大水門",       "第二の蒼鐘を守る帝国鉄衛",             8)
-placeInfo SolarisCity     = ("学術都市ソラリス","白砂の街ソラリス",    "魔導研究者フィオナと真実の書庫",       6)
-placeInfo SolarisCloister = ("学術都市ソラリス","星鐘の下層回廊",      "第三の蒼鐘と星詠みの遺跡",             7)
-placeInfo AbyssalSanctum  = ("大内海・中央",   "深淵の七鐘聖域",       "帝国重装審問官・最終決戦",             9)
+placeInfo MapAshbell   = ("灰鐘自由市",       "灰鐘自由市",           "何でも屋《銀星堂》と港の街並み",   1)
+placeInfo MapMistria   = ("翠霧の公国",       "翠霧の街ミストリア",   "運河と霧の港町・離反者カイン",     3)
+placeInfo MapGalva     = ("鉄鎖国ガルヴァ",   "城塞都市ガルヴァ",     "鍛冶と大水門の街・ガルド＆バルガス",5)
+placeInfo MapSolaris   = ("学術都市ソラリス", "白砂の都ソラリス",     "オアシスと星見の街・フィオナ",     6)
+placeInfo MapOverworld = ("アルカディア大陸", "広域フィールド",       "草原・森・渓谷・砂漠を巡る冒険",   2)
 
 isTown :: Place -> Bool
-isTown p = p `elem` [AshbellTown, MistriaPier, GalvaMarket, SolarisCity]
+isTown p = p /= MapOverworld
 
 sanctumOpen :: Route -> Bool
 sanctumOpen r = all (`elem` bells r) [1, 2, 3]
 
 objectiveText :: Route -> String
 objectiveText r
-  | sanctumOpen r && place r /= AbyssalSanctum =
-      "三つの蒼鐘を停止！ 世界地図(Q)から中央の『深淵の七鐘聖域』へ！"
-  | place r == AbyssalSanctum =
-      "帝国重装審問官を倒し、『大鐘計画』に終止符を打て！"
+  | sanctumOpen r =
+      "三つの蒼鐘を停止！ フィールド中央の光の橋から『深淵の七鐘聖域』へ！"
+  | place r == MapAshbell && Lize `notElem` party r =
+      "街を探索して鍛冶屋のリゼと話し、南門から草原フィールドへ出よう！"
   | otherwise =
-      "四国を巡り仲間を集め、帝国の暴走蒼鐘を止めろ（現在 " ++ show (length (bells r)) ++ " / 3）"
+      "広域フィールドと四国を巡り、三つの蒼鐘を停止せよ（" ++ show (length (bells r)) ++ " / 3）"
 
 synopsisText :: Route -> [String]
 synopsisText r =
-  [ "ヴァルハリア帝国が推進する『大鐘計画』により、辺境の町々はエーテルを奪われ灰化しつつある。"
-  , "元騎士レン(24)と幼馴染ミズキ(23)の何でも屋《銀星堂》は、追われる少女セレスの依頼を引き受け、"
-  , "理不尽な現実へ抗うため四国を巡る旅に出た――。C/Tabで最大8名の仲間から4名編成可能！"
+  [ "ヴァルハリア帝国の『大鐘計画』により辺境の村々が灰化する中、何でも屋《銀星堂》の"
+  , "レン(24)と幼馴染ミズキ(23)は追われる少女セレスの依頼を受け、四国を巡る旅に出た。"
+  , "街の南門から広大な草原・森・砂漠のフィールドへ出て、8人の仲間と帝国へ抗え！"
   , "【記録】 仲間 " ++ show (length (party r)) ++ "/8名   停止した蒼鐘 " ++ show (length (bells r)) ++ "/3   所持金 " ++ show (crowns r) ++ "C"
   ]
 
 -- ============================================================================
--- TALES-STYLE SKITS (全12話：幼馴染ラブコメ＆大人JRPG掛け合い！)
+-- TALES-STYLE SKITS
 -- ============================================================================
 
 allSkits :: [SkitDef]
 allSkits =
-  [ SkitDef 0 "幼馴染の距離感" [Ren, Mizuki, Celes] (\r -> place r == AshbellTown)
+  [ SkitDef 0 "幼馴染の距離感" [Ren, Mizuki, Celes] (\r -> place r == MapAshbell)
       [ SkitLine Celes  "「ねえ、レンさんとミズキさんって……やっぱりご夫婦なんですか？」"
                         "「さっきから財布の管理も食事の心配も、息がぴったりで」"
       , SkitLine Mizuki "「ふ、夫婦じゃないわよセレスちゃん！ ただの幼馴染、腐れ縁ってやつ！」"
@@ -226,13 +217,13 @@ allSkits =
       , SkitLine Ren    "「……悪かったよ。ありがとうな、ミズキ」"
                         "（その言葉に、ミズキは小さく微笑んで頷いた）"
       ]
-  , SkitDef 2 "危なっかしい依頼人" [Ren, Mizuki, Celes] (\r -> place r == AshbellLevee)
-      [ SkitLine Celes  "「ごめんなさい、私ひとりで何とかするつもりだったのに……お二人を巻き込んでしまって」"
-                        "「帝国に逆らったら、もう元の暮らしには戻れないかもしれないのに」"
-      , SkitLine Ren    "「気にするな。依頼を受けたのは俺たちの意思だ。それに――」"
-                        "「帝国に目をつけられた辺境の村がどうなるか、俺は昔いやというほど見てきたからな」"
-      , SkitLine Mizuki "「そうよセレスちゃん。レンが一度『やる』って決めたら、もう誰も止められないんだから」"
-                        "「それに、あんな危なっかしい子ひとりで放り出したら、寝覚めが悪いもの」"
+  , SkitDef 2 "広い草原へ" [Ren, Mizuki, Celes] (\r -> place r == MapOverworld)
+      [ SkitLine Celes  "「わあ……街を出ると、こんなに広い草原と街道が続いてるんですね！」"
+                        "「北が翠霧の森、東がガルヴァの渓谷、南がソラリスの砂漠……！」"
+      , SkitLine Ren    "「ああ。魔物もあちこちうろついてるから油断するなよ。いざとなったら『Q』の世界地図でも移動できる」"
+                        "「まずは街道沿いに進んで、各地の仲間と合流しよう」"
+      , SkitLine Mizuki "「無理して怪我したら、すぐ街の宿屋に戻って休むのよ？ ちゃんと回復してから行きましょ」"
+                        "（しっかり者のミズキに、セレスも元気に頷いた）"
       ]
   , SkitDef 3 "鍛冶屋の看板娘と姉貴分" [Lize, Mizuki, Ren] (\r -> Lize `elem` party r)
       [ SkitLine Lize   "「いやー、やっぱミズキ姉さんの作る旅のシチューは絶品だな！ レン、お前ほんと果報者だぞ！」"
@@ -302,7 +293,7 @@ availableSkit :: Route -> Maybe SkitDef
 availableSkit r = find (\s -> skId s `notElem` seenSkits r && skCond s r) allSkits
 
 -- ============================================================================
--- MAIN STORY DIALOGUE (Mature, Grounded JRPG with Harsh Stakes & Romance)
+-- STORY DIALOGUE
 -- ============================================================================
 
 pages :: Story -> [Page]
@@ -318,73 +309,63 @@ pages AshbellIntro =
   [ Page "ミズキ" "「レン、今日の夕食は港で安く買えた白身魚のシチューよ。ほら、依頼書ばっか見てないで食べて」"
                   "「あんた昔から集中すると食事抜くんだから。体調崩しても知らないわよ？」"
   , Page "レン"   "「悪い悪い。相変わらず美味いな、ミズキの飯は。……伊達に長い付き合いじゃない、見抜かれてるか」"
-                  "その時、店の扉が勢いよく開き、息を切らしたひとりの少女が飛び込んできた。"
+                  "その時、《銀星堂》の扉が勢いよく開き、息を切らしたひとりの少女が飛び込んできた。"
   , Page "セレス" "「お願いします！ あなたがたが腕利きの何でも屋《銀星堂》ですね！？」"
-                  "「私を北と東と南の『蒼鐘』まで護衛してほしいんです！ 帝国の追手がすぐそこまで……！」"
+                  "「私を北・東・南の『蒼鐘遺跡』まで護衛してほしいんです！ 帝国の追手がすぐそこまで……！」"
   , Page "レン"   "「……おいおい、帝国軍に追われてるってのか。そいつは街の何でも屋にゃ荷が重い話だな」"
                   "レンは冷静に少女の震える手と、その奥にある必死な瞳を見据えた。"
   , Page "セレス" "「このままだと、帝国が三つの蒼鐘を暴走させて辺境の町ごとエーテルを吸い尽くします！"
                   "　誰も助けてくれないなら、私ひとりでも行くつもりでした……！」"
   , Page "ミズキ" "「……はぁ。レン、もう顔に書いてあるわよ。『放っておけない』って」"
                   "「いいわよセレスちゃん、その依頼引き受ける。……ただし、勝手な無茶は禁止だからね！」"
-  , Page "レン"   "「よし、決まりだ。セレス、お前の命は俺たちが預かる。……まずは街の鍛冶屋でリゼに挨拶して、準備を整えよう」"
-                  "【『T』でテイルズ風スキット、『Q』で世界地図、『C/Tab』でパーティ入れ替え＆陣形変更！】"
+  , Page "レン"   "「よし、決まりだ。まずは街を回って鍛冶屋のリゼに声をかけ、南門から草原フィールドへ出よう」"
+                  "【上下左右に自由に街を探索！ 『T』でスキット、『C/Tab』で8人編成、『Q』で世界地図！】"
   ]
 pages InnStory =
   [ Page "宿屋の女将" "「お疲れさま！ 温かい食事と寝床を用意してあるよ。ゆっくり休んでおいき」"
                       "パーティ全員が休息し、旅の記録がセーブされた！"
   ]
-pages (NpcStory AshbellTown) =
-  [ Page "酒場のマスター" "「帝国の大鐘計画……もう北の翠霧も東のガルヴァも、南のソラリスも軍の封鎖が始まってる」"
-                          "「だが、各地には帝国に反発する腕利きがいるはずだ。仲間を集めりゃ道は開けるぜ」"
-  , Page "レン" "「助かるよ、マスター。……いいか、どの国から回っても構わない。世界地図(Q)で動きを見よう」"
-                "（街の鍛冶屋でリゼに話しかけると仲間に加わり、鍛造もできる！）"
+pages (NpcStory MapAshbell) =
+  [ Page "酒場のマスター" "「南門を出れば広い草原と街道が広がってる。北がミストリア、東がガルヴァ、南がソラリスだ」"
+                          "「各地の蒼鐘遺跡で帝国の暴走を止めりゃ、中央の湖に『深淵の七鐘聖域』への橋が架かるはずだぜ」"
   ]
-pages (NpcStory AshbellLevee) =
-  [ Page "避難民の老人" "「わしらの村は帝国の蒼鐘が鳴った翌朝、畑ごと灰になっちまった……」"
-                        "「あんたら、頼む……どうかあの忌まわしい鐘を止めてくれ……！」"
-  , Page "レン" "「……わかった。綺麗事だけで済む相手じゃないが、必ずケリをつけてやる」"
-                "（レンの静かな決意に、ミズキがそっと彼の手を握った）"
+pages (NpcStory MapMistria) =
+  [ Page "翠霧の漁師" "「街を出て東の高原遺跡に『第一の蒼鐘』があるんだが、潮呑みの主が暴れてて近づけねえ！」"
+                      "「広場の銀髪の兄ちゃん（カイン）、どうも帝国を抜けてきた凄腕らしいぜ」"
   ]
-pages (NpcStory MistriaPier) =
-  [ Page "翠霧の漁師" "「帝国軍の検問が厳しくて舟も出せねえ。しかも高原の奥に『潮呑みの主』まで現れやがって……」"
-                      "「桟橋にいる銀髪の兄ちゃん、どうも帝国から抜けてきた凄腕らしいぜ」"
+pages (NpcStory MapGalva) =
+  [ Page "ガルヴァの職人" "「街を出て北東の岩山遺跡に『第二の蒼鐘』があるが、帝国の鉄衛機兵に占拠されちまった！」"
+                          "「広場のガルドと桟橋の海賊バルガスにも声をかけてやってくれ！」"
   ]
-pages (NpcStory GalvaMarket) =
-  [ Page "ガルヴァの職人" "「大水門の鉄衛機兵のせいで、町の運河が死んじまった！ 抗議した仲間も連行されたんだ……」"
-                          "「ガルドの旦那と海賊のバルガスが市場で話してたぜ。あんたらも力を合わせてくれ！」"
-  ]
-pages (NpcStory SolarisCity) =
-  [ Page "ソラリスの衛兵" "「学術院のフィオナ様が、帝国の『大鐘計画』の危険性を訴えて軍に目をつけられています」"
-                          "「どうかフィオナ様と力を合わせ、星鐘回廊の暴走を止めてください！」"
+pages (NpcStory MapSolaris) =
+  [ Page "ソラリスの衛兵" "「砂漠を東へ進んだ星鐘遺跡に『第三の蒼鐘』があります」"
+                          "「学術院のフィオナ様と力を合わせ、帝国の暴走を止めてください！」"
   ]
 pages (NpcStory _) =
-  [ Page "旅人" "「三つの暴走蒼鐘を止めれば、大内海の『深淵の七鐘聖域』へ渡れるという話だ……」"
-                "「C/Tabメニューで8人の仲間から最適な4人を選んで戦うといいぞ！」"
-  ]
+  [ Page "旅人" "「広い草原や砂漠には魔物がうろついている。強くなったら街の鍛冶屋で武具を鍛えるといいぞ！」" "" ]
 pages (RecruitHero Lize) =
   [ Page "リゼ"   "「おっ、レンにミズキ姉さん！ 帝国と一戦交えるって本当かよ！？」"
                   "灰鐘鍛冶屋の紅外套の娘・リゼが大槌を肩に担いで駆け寄ってきた。"
-  , Page "リゼ"   "「うちの親父も帝国の徴収令で苦労してんだ。あたしも連れてけ！ 大槌と手斧で鉄の塊ごとぶっ叩いてやる！」"
-                  "【リゼが仲間に加わった！（4人目） 鍛冶師の大槌と手斧の豪快なアタッカー！】"
+  , Page "リゼ"   "「うちの親父も帝国の徴収令で苦労してんだ。あたしも連れてけ！ 大槌と手斧でぶっ叩いてやる！」"
+                  "【リゼが仲間に加わった！（4人目） 南門から草原フィールドへ出よう！】"
   ]
 pages (RecruitHero Kain) =
   [ Page "カイン" "「……止まれ。その星詠みの娘、帝国の指名手配犯だな」"
-                  "霧の桟橋から銀髪の男・カインが双短剣を構えて現れた。だが、その刃先はすぐ地面へ下がる。"
+                  "ミストリアの広場で銀髪の男・カインが双短剣を構えた。だが、その刃先はすぐ地面へ下がる。"
   , Page "カイン" "「安心しろ、俺は昨日付で帝国情報部を抜けた。……辺境の村を実験台に焼き払う連中には付き合えん」"
                   "「あんたが元騎士のレンか。面白い、その反逆の旅に俺の双剣も乗せてやろう」"
   , Page "レン"   "「元・帝国情報部か。……背中を刺さないなら歓迎するぜ、カイン」"
-                  "【カインが仲間に加わった！（5人目） C/Tabの『編成』でいつでも戦闘メンバーと入れ替え可能！】"
+                  "【カインが仲間に加わった！ C/Tabの『パーティ編成』でいつでも4名と入れ替え可能！】"
   ]
 pages (RecruitHero Gald) =
   [ Page "ガルド" "「おう、レンじゃねえか！ 騎士団を辞めて何でも屋をやってるって聞いてたが、元気そうだな！」"
-                  "沈み市場の石段で、歴戦の槍使いガルドが頼もしく笑った。"
-  , Page "ガルド" "「ガルヴァの大水門が帝国の鉄衛に占拠されちまった。昔みたいに、また俺の槍とあんたの剣を並べようぜ！」"
+                  "ガルヴァの石畳広場で、歴戦の槍使いガルドが頼もしく笑った。"
+  , Page "ガルド" "「ガルヴァの蒼鐘が帝国の鉄衛に占拠されちまった。昔みたいに、また俺の槍とあんたの剣を並べようぜ！」"
                   "【ガルドが仲間に加わった！ 銛槍と大刀、鉄壁の盾を使いこなす歴戦の戦士！】"
   ]
 pages (RecruitHero Vargas) =
   [ Page "バルガス" "「ガハハ！ お前らが噂の《銀星堂》か！ 俺は自由海賊団の頭領バルガスだ！」"
-                    "「帝国の海上封鎖が鬱陶しくてな。深淵聖域への海路をこじ開けるなら、俺の大斧も貸してやるぜ！」"
+                    "「帝国の海上封鎖が鬱陶しくてな。深淵聖域へ殴り込むなら、俺の大斧も貸してやるぜ！」"
   , Page "ミズキ"   "「海賊の頭領まで仲間に……どんどん賑やかになっていくわね」"
                     "【バルガスが仲間に加わった！ 大斧・大剣・剛槍を振るう超高火力アタッカー！】"
   ]
@@ -393,20 +374,16 @@ pages (RecruitHero Fiona) =
                     "銀髪に眼鏡のクールな魔導士が、手元の星図を閉じて静かに微笑んだ。"
   , Page "フィオナ" "「帝国の大鐘計画は、辺境の命を犠牲にして帝都だけを延命する歪んだ機構です。"
                     "　私も同行します。水術と太陽術の知識で、必ずこの計画を終わらせましょう」"
-  , Page "語り"     "【フィオナが仲間に加わった！ 水術・太陽術を操る知性派魔導士！】"
-                    "（C/Tabメニューの『パーティ編成』から、8人の仲間を自由に4名へ入れ替えられます！）"
+  , Page "語り"     "【フィオナが仲間に加わった！ C/Tabメニューで8名から自由に4名を編成しよう！】"
+                    ""
   ]
 pages (RecruitHero _) = [ Page "仲間" "新たな仲間がパーティに加わった！" "" ]
-pages (LampStory _) =
-  [ Page "導灯の点火" "街道の導灯に火を移した！ 灰化に怯える旅人たちの道標になるだろう。"
-                      "【旅の記録がセーブされ、30 クラウンを発見した！】"
-  ]
 pages (RelicStory _) =
-  [ Page "古の星核片" "遺跡の隅から澄んだエーテルを宿す星核片を見つけた！"
-                      "【パーティ全員の最大HPが＋１５上昇した！】"
+  [ Page "古の星核片" "フィールドの片隅で、澄んだエーテルを宿す星核片を見つけた！"
+                      "【パーティ全員の最大HPが＋１５上昇＆ 40 クラウン獲得！】"
   ]
 pages (BeforeBoss 1) =
-  [ Page "潮呑みの主" "暴走する第一の蒼鐘のエーテルを吸い込んだ河神『潮呑みの主』が、濃霧を裂いて咆哮した！"
+  [ Page "潮呑みの主" "北の高原遺跡――第一の蒼鐘の前で、エーテルを吸い込んだ河神『潮呑みの主』が咆哮した！"
                       "「……鐘ノ音ニ、呑マレヨ……！」"
   , Page "レン" "「こいつを鎮めて鐘を止める。――全員、抜刀しろ！ 強打の予兆は連携で叩き潰すぞ！」"
                 "第一の蒼鐘を巡る決戦が始まる！"
@@ -418,19 +395,19 @@ pages (AfterBoss 1) =
                   "【第一の蒼鐘を停止！ 報酬 160 クラウン獲得！】"
   ]
 pages (BeforeBoss 2) =
-  [ Page "帝国鉄衛機兵" "ガルヴァ大水門を占拠していた帝国の重装甲機兵が、赤いセンサーを光らせて立ち塞がった！"
+  [ Page "帝国鉄衛機兵" "東の岩山遺跡――第二の蒼鐘を守っていた帝国の重装甲機兵が、赤いセンサーを光らせた！"
                         "「反逆分子ヲ確認。排除ヲ開始スル」"
-  , Page "レン" "「……帝国らしい冷たい挨拶だな。ガルド、みんな、一気に鉄屑にしてやるぞ！」"
+  , Page "レン" "「……帝国らしい冷たい挨拶だな。一気に鉄屑にしてやるぞ！」"
                 "第二の蒼鐘を巡る決戦が始まる！"
   ]
 pages (AfterBoss 2) =
-  [ Page "語り" "帝国鉄衛機兵が爆散し、ガルヴァ大水門の『第二の蒼鐘』が停止した！"
-                "強制徴用されていた職人たちが解放され、運河に歓声が響き渡る！"
+  [ Page "語り" "帝国鉄衛機兵が爆散し、ガルヴァの『第二の蒼鐘』が停止した！"
+                "強制徴用されていた職人たちが解放され、鉄の都に歓声が響き渡る！"
   , Page "ガルド" "「見事なもんだレン！ これでガルヴァも息を吹き返すぜ！」"
                   "【第二の蒼鐘を停止！ 報酬 200 クラウン獲得！】"
   ]
 pages (BeforeBoss 3) =
-  [ Page "星鐘の鎖霊群" "星鐘回廊の最奥で、帝国が強制励起させた三体の鎖霊が第三の蒼鐘を守っていた！"
+  [ Page "星鐘の鎖霊群" "南の砂漠遺跡――第三の蒼鐘の周囲で、帝国が強制励起させた三体の鎖霊が立ち塞がった！"
                         "蒼白い霊炎が石柱を舐め、空間が歪む。"
   , Page "セレス" "「もう、誰にも利用させない！ レンさん、ミズキさん、みんな――行きます！」"
                   "第三の蒼鐘を巡る決戦が始まる！"
@@ -438,14 +415,14 @@ pages (BeforeBoss 3) =
 pages (AfterBoss 3) =
   [ Page "語り" "鎖霊たちが浄化され、ソラリスの『第三の蒼鐘』が静かに停止した！"
                 "白砂のオアシスに穏やかな星明かりが戻ってくる。"
-  , Page "フィオナ" "「これで三つの供給鐘が止まりました。残るは中央の制御中枢――『深淵の七鐘聖域』のみです」"
+  , Page "フィオナ" "「これで三つの供給鐘が止まりました。残るは中央の湖に浮かぶ『深淵の七鐘聖域』のみです」"
                     "【第三の蒼鐘を停止！ 報酬 220 クラウン獲得！】"
   ]
 pages SanctumUnlock =
-  [ Page "語り" "北・東・南の三つの蒼鐘が停止したことで、大内海の中央を覆っていた帝国結界が砕け散った！"
-                "『深淵の七鐘聖域』への海路が開かれる！"
-  , Page "レン" "「……いよいよ大詰めだな。帝国の連中がどんな大義を語ろうと、辺境の命を踏み台にする計画はここで終わらせる」"
-                "【世界地図(Q)に『深淵の七鐘聖域』が解放された！ C/Tabで最強の4名を編成しよう！】"
+  [ Page "語り" "三つの蒼鐘が停止したことで、フィールド中央の湖に『深淵の七鐘聖域』へ渡る光の橋が架かった！"
+                "西岸の街道からそのまま歩いて島へ渡れる（世界地図『Q』からの直行も可能）！"
+  , Page "レン" "「……いよいよ大詰めだな。辺境の命を踏み台にする計画は、俺たちの手でここで終わらせる」"
+                "【中央の湖に光の橋が出現！ C/Tabで最強の4名を編成して乗り込もう！】"
   ]
 pages (BeforeBoss 9) =
   [ Page "帝国重装審問官" "深淵の七鐘聖域――巨大な制御鐘の下で、ヴァルハリア帝国の最高審問官が立ち塞がった。"
@@ -473,98 +450,89 @@ pages Epilogue =
   ]
 
 -- ============================================================================
--- WORLD ENTITIES (8 Heroes Recruitable Across 4 Nations!)
+-- 2D TOP-DOWN ENTITIES (Town NPCs, Overworld Relics, 2D Roaming Monsters)
 -- ============================================================================
 
-lampPosition :: Place -> Maybe (Int, Int)
-lampPosition AshbellLevee    = Just (860, 294)
-lampPosition MistriaHighland = Just (760, 296)
-lampPosition GalvaGate       = Just (720, 296)
-lampPosition SolarisCloister = Just (840, 296)
-lampPosition AbyssalSanctum  = Just (680, 296)
-lampPosition _               = Nothing
-
-relicPosition :: Place -> Maybe (Int, Int)
-relicPosition AshbellLevee    = Just (1240, 422)
-relicPosition MistriaHighland = Just (1120, 424)
-relicPosition GalvaGate       = Just (1060, 420)
-relicPosition SolarisCloister = Just (1180, 422)
-relicPosition _               = Nothing
+overworldRelics :: [(Int, Int, Int)]  -- (relicId, tileX, tileY)
+overworldRelics =
+  [ (0, 5,  32)  -- SW Grasslands hidden grove
+  , (1, 15, 4)   -- Northern Pine Forest
+  , (2, 49, 35)  -- Southern Golden Desert
+  ]
 
 fieldNpcs :: Route -> [Npc]
 fieldNpcs r = case place r of
-  AshbellTown ->
-    [ Npc AshbellTown 14 460  334 "渡し守の宿（全回復）" NpcInn
-    , Npc AshbellTown 14 820  334 "灰鐘鍛冶屋（武器強化）" NpcShop
-    , Npc AshbellTown 14 1280 342 "酒場のマスター" (NpcTalk (NpcStory AshbellTown))
-    ] ++ [ Npc AshbellTown 4 1020 358 "鍛冶娘リゼ" (NpcTalk (RecruitHero Lize)) | Lize `notElem` party r ]
-  AshbellLevee ->
-    [ Npc AshbellLevee 14 300 326 "避難民の老人" (NpcTalk (NpcStory AshbellLevee)) ]
-  MistriaPier ->
-    [ Npc MistriaPier 14 420 334 "翠霧の宿（全回復）" NpcInn
-    , Npc MistriaPier 14 1140 340 "翠霧の漁師" (NpcTalk (NpcStory MistriaPier))
-    ] ++ [ Npc MistriaPier 5 760 356 "元諜報員カイン" (NpcTalk (RecruitHero Kain)) | Kain `notElem` party r ]
-  GalvaMarket ->
-    [ Npc GalvaMarket 14 440 334 "ガルヴァ鍛冶屋（武器強化）" NpcShop
-    , Npc GalvaMarket 14 1120 342 "ガルヴァの職人" (NpcTalk (NpcStory GalvaMarket))
-    ] ++ [ Npc GalvaMarket 3 780 358 "老槍ガルド" (NpcTalk (RecruitHero Gald)) | Gald `notElem` party r ]
-      ++ [ Npc GalvaMarket 7 1360 358 "海賊バルガス" (NpcTalk (RecruitHero Vargas)) | Vargas `notElem` party r ]
-  SolarisCity ->
-    [ Npc SolarisCity 14 420 334 "オアシス宿（全回復）" NpcInn
-    , Npc SolarisCity 14 840 334 "太陽の鍛冶工房（武器強化）" NpcShop
-    , Npc SolarisCity 14 1280 340 "ソラリスの衛兵" (NpcTalk (NpcStory SolarisCity))
-    ] ++ [ Npc SolarisCity 6 640 358 "魔導士フィオナ" (NpcTalk (RecruitHero Fiona)) | Fiona `notElem` party r ]
-  _ -> []
+  MapAshbell ->
+    [ mkNpc MapAshbell 14 23 7  "渡し守の宿（全回復）" NpcInn
+    , mkNpc MapAshbell 14 24 16 "灰鐘鍛冶屋（武器強化）" NpcShop
+    , mkNpc MapAshbell 14 6  17 "酒場のマスター" (NpcTalk (NpcStory MapAshbell))
+    ] ++ [ mkNpc MapAshbell 4 20 15 "鍛冶娘リゼ" (NpcTalk (RecruitHero Lize)) | Lize `notElem` party r ]
+  MapMistria ->
+    [ mkNpc MapMistria 14 6  7  "翠霧の宿（全回復）" NpcInn
+    , mkNpc MapMistria 14 23 7  "翠霧の漁師" (NpcTalk (NpcStory MapMistria))
+    ] ++ [ mkNpc MapMistria 5 15 8 "元諜報員カイン" (NpcTalk (RecruitHero Kain)) | Kain `notElem` party r ]
+  MapGalva ->
+    [ mkNpc MapGalva 14 6  7  "ガルヴァ鍛冶屋（武器強化）" NpcShop
+    , mkNpc MapGalva 14 6  17 "ガルヴァの職人" (NpcTalk (NpcStory MapGalva))
+    ] ++ [ mkNpc MapGalva 3 15 9  "老槍ガルド" (NpcTalk (RecruitHero Gald)) | Gald `notElem` party r ]
+      ++ [ mkNpc MapGalva 7 23 17 "海賊バルガス" (NpcTalk (RecruitHero Vargas)) | Vargas `notElem` party r ]
+  MapSolaris ->
+    [ mkNpc MapSolaris 14 6  7  "オアシス宿（全回復）" NpcInn
+    , mkNpc MapSolaris 14 23 7  "太陽の鍛冶工房（武器強化）" NpcShop
+    , mkNpc MapSolaris 14 24 18 "ソラリスの衛兵" (NpcTalk (NpcStory MapSolaris))
+    ] ++ [ mkNpc MapSolaris 6 11 18 "魔導士フィオナ" (NpcTalk (RecruitHero Fiona)) | Fiona `notElem` party r ]
+  MapOverworld -> []
+  where
+    mkNpc pl act tx ty nm knd =
+      let (nx, ny) = tileCenter tx ty
+      in Npc pl act nx ny nm knd
 
+-- 2D Roaming Monsters & Bosses across the Vast Open Overworld!
 symbols :: Route -> Int -> [Symbol]
-symbols r time = filter ((`notElem` beaten r) . ident) $ case place r of
-  AshbellLevee ->
-    [ Symbol 10 0 (640 + swing 90 0)   (368 + swing 24 20) False
-    , Symbol 11 1 (1180 + swing 100 60)(382 + swing 26 90) False
-    ]
-  MistriaHighland ->
-    [ Symbol 12 0 (520 + swing 85 15)  (365 + swing 28 40) False
-    , Symbol 13 1 (980 + swing 95 70)  (375 + swing 28 110) False
-    , Symbol 1  3 1560 365 True
-    ]
-  GalvaGate ->
-    [ Symbol 14 5 (560 + swing 90 30)  (365 + swing 28 50) False
-    , Symbol 15 1 (1020 + swing 95 80) (380 + swing 26 20) False
-    , Symbol 2  4 1560 365 True
-    ]
-  SolarisCloister ->
-    [ Symbol 16 5 (580 + swing 90 10)  (365 + swing 30 60) False
-    , Symbol 17 0 (1060 + swing 90 95) (378 + swing 28 30) False
-    , Symbol 3  5 1560 365 True
-    ]
-  AbyssalSanctum ->
-    [ Symbol 18 5 (740 + swing 85 45)  (368 + swing 26 80) False
-    , Symbol 9  2 1520 365 True
-    ]
+symbols r time = case place r of
+  MapOverworld -> filter ((`notElem` beaten r) . ident) $
+    [ roam 10 0 15 29 50 30 0     -- SW Grasslands Wolf
+    , roam 11 1 6  20 40 45 55    -- West Meadow Crane
+    , roam 12 0 15 9  55 25 25    -- North Bridge Wolf
+    , roam 13 1 27 9  50 30 85    -- Mistria Highland Crane
+    , roam 14 5 41 16 35 45 40    -- East Canyon Wisp
+    , roam 15 1 43 25 45 35 110   -- SE Canyon Crane
+    , roam 16 5 34 34 55 30 70    -- Solaris Desert Wisp
+    , roam 17 0 22 33 45 35 15    -- West Desert Wolf
+    , boss 1  3 33 6              -- Regional Boss 1: 潮呑みの主
+    , boss 2  4 50 12             -- Regional Boss 2: 帝国鉄衛機兵
+    , boss 3  5 44 34             -- Regional Boss 3: 星鐘の鎖霊群
+    ] ++ [ boss 9 2 29 20 | sanctumOpen r ] -- Final Boss on Central Island!
   _ -> []
   where
     swing amp off =
       let n = (time + off) `mod` 260
       in amp * (abs (n - 130) - 65) `div` 65
+    roam eid k tx ty ax ay off =
+      let (cx, cy) = tileCenter tx ty
+      in Symbol eid k (cx + swing ax off) (cy + swing ay (off + 65)) False
+    boss eid k tx ty =
+      let (cx, cy) = tileCenter tx ty
+      in Symbol eid k cx cy True
 
-encounterFor :: Place -> Int -> Encounter
-encounterFor loc eid =
-  let (_, nm, _, sc) = placeInfo loc
-      bSc = sc + 11
+encounterFor :: Route -> Int -> Encounter
+encounterFor r eid =
+  let tx = px r `div` tileSize
+      ty = py r `div` tileSize
+      bSc = mapBiomeBattleScene (place r) tx ty
   in case eid of
-    1  -> Encounter bSc "翠霧の高原  ／  蒼鐘ボス"   True  [3, 0]    160
-    2  -> Encounter bSc "ガルヴァ大水門 ／ 蒼鐘ボス" True  [4, 5]    200
-    3  -> Encounter bSc "星鐘回廊  ／  蒼鐘ボス"     True  [5, 5, 5] 220
-    9  -> Encounter bSc "深淵の七鐘聖域 ／ 最終決戦" True  [5, 2, 5] 500
-    10 -> Encounter bSc (nm ++ " ／ 交戦") False [0, 0]     55
-    11 -> Encounter bSc (nm ++ " ／ 交戦") False [0, 1]     70
-    12 -> Encounter bSc (nm ++ " ／ 交戦") False [0, 5]     75
-    13 -> Encounter bSc (nm ++ " ／ 交戦") False [1, 5]     85
-    14 -> Encounter bSc (nm ++ " ／ 交戦") False [5, 5]     95
-    15 -> Encounter bSc (nm ++ " ／ 交戦") False [1, 0, 5]  110
-    16 -> Encounter bSc (nm ++ " ／ 交戦") False [5, 1]     100
-    17 -> Encounter bSc (nm ++ " ／ 交戦") False [0, 5, 1]  115
-    _  -> Encounter bSc (nm ++ " ／ 交戦") False [5, 1, 5]  130
+    1  -> Encounter 15 "北の高原遺跡 ／ 第一の蒼鐘"  True  [3, 0]    160
+    2  -> Encounter 19 "東の大水門遺跡 ／ 第二の蒼鐘" True [4, 5]    200
+    3  -> Encounter 18 "南の星鐘遺跡 ／ 第三の蒼鐘"   True [5, 5, 5] 220
+    9  -> Encounter 20 "深淵の七鐘聖域 ／ 最終決戦"   True [5, 2, 5] 500
+    10 -> Encounter bSc "アルカディア草原 ／ 交戦"   False [0, 0]     55
+    11 -> Encounter bSc "アルカディア草原 ／ 交戦"   False [0, 1]     70
+    12 -> Encounter bSc "翠霧の森 ／ 交戦"           False [0, 5]     75
+    13 -> Encounter bSc "翠霧の高原 ／ 交戦"         False [1, 5]     85
+    14 -> Encounter bSc "ガルヴァ渓谷 ／ 交戦"       False [5, 5]     95
+    15 -> Encounter bSc "ガルヴァ渓谷 ／ 交戦"       False [1, 0, 5]  110
+    16 -> Encounter bSc "ソラリス砂漠 ／ 交戦"       False [5, 1]     100
+    _  -> Encounter bSc "ソラリス砂漠 ／ 交戦"       False [0, 5, 1]  115
 
 shopCost :: Int -> Int
 shopCost 0 = 100
@@ -583,18 +551,17 @@ nearPoint r (x, y) rad =
   let dx = px r - x; dy = py r - y
   in dx * dx + dy * dy <= rad * rad
 
-nearLamp :: Route -> Bool
-nearLamp r = case lampPosition (place r) of
-  Just pos -> place r `notElem` lights r && nearPoint r pos 64
-  Nothing  -> False
-
-nearRelic :: Route -> Bool
-nearRelic r = case relicPosition (place r) of
-  Just pos -> place r `notElem` relics r && nearPoint r pos 58
-  Nothing  -> False
+nearRelic :: Route -> Maybe Int
+nearRelic r
+  | place r /= MapOverworld = Nothing
+  | otherwise = fst3 <$> find (\(rid, tx, ty) -> rid `notElem` relics r && nearPoint r (tileCenter tx ty) 52) overworldRelics
+  where fst3 (a, _, _) = a
 
 nearNpc :: Route -> Maybe Npc
-nearNpc r = find (\n -> nearPoint r (npcX n, npcY n) 70) (fieldNpcs r)
+nearNpc r = find (\n -> nearPoint r (npcX n, npcY n) 64) (fieldNpcs r)
+
+nearWarp :: Route -> Maybe WarpPoint
+nearWarp r = find (\wp -> nearPoint r (tileCenter (wpX wp) (wpY wp)) (wpRadius wp)) (mapWarps (place r))
 
 has :: Int -> Int -> Bool
 has mask bit = mask .&. bit /= 0
@@ -614,7 +581,7 @@ swapList i j xs
       in set j ai (set i aj xs)
 
 -- ============================================================================
--- STATE MACHINE
+-- STATE MACHINE & 4-DIRECTION 2D TILE COLLISION
 -- ============================================================================
 
 step :: Int -> Int -> World -> World
@@ -629,9 +596,9 @@ step held pressed old = case phase old of
     | otherwise -> w
 
   Chapter loc timer
-    | ok || timer >= 110 ->
+    | ok || timer >= 95 ->
         case loc of
-          AshbellTown | null (beaten (route w)) && length (visited (route w)) == 1 ->
+          MapAshbell | null (beaten (route w)) && length (visited (route w)) == 1 ->
             asCheckpoint (route w) w { phase = Talk AshbellIntro 0 }
           _ -> asCheckpoint (route w) w { phase = Walk }
     | otherwise -> w { phase = Chapter loc (timer + 1) }
@@ -644,7 +611,7 @@ step held pressed old = case phase old of
         let node = worldNodes !! (sel `mod` length worldNodes)
         in if mnNeed3 node && not (sanctumOpen (route w))
              then w
-             else enterPlace (mnPlace node) 180 375 w
+             else enterPlace (mnPlace node) (mnDestTX node) (mnDestTY node) w
     | otherwise -> w
 
   Shop sel
@@ -711,7 +678,7 @@ step held pressed old = case phase old of
   Fight eid b ->
     let b' = tickBattle pressed b
         r  = route w
-        enc = encounterFor (place r) eid
+        enc = encounterFor r eid
         isBellBoss = eid `elem` [1, 2, 3]
         newBells = if isBellBoss then nub (eid : bells r) else bells r
         won = r { beaten = nub (eid : beaten r)
@@ -747,25 +714,21 @@ step held pressed old = case phase old of
     openSkit   = has pressed 1024
 
 currentMapIdx :: Place -> Int
-currentMapIdx AshbellTown     = 0
-currentMapIdx AshbellLevee    = 0
-currentMapIdx MistriaPier     = 1
-currentMapIdx MistriaHighland = 1
-currentMapIdx GalvaMarket     = 2
-currentMapIdx GalvaGate       = 2
-currentMapIdx SolarisCity     = 3
-currentMapIdx SolarisCloister = 3
-currentMapIdx AbyssalSanctum  = 4
+currentMapIdx MapAshbell   = 0
+currentMapIdx MapMistria   = 1
+currentMapIdx MapGalva     = 2
+currentMapIdx MapSolaris   = 3
+currentMapIdx MapOverworld = 4
 
 finishStory :: Story -> World -> World
 finishStory story w =
   let r = route w
   in case story of
-    Prologue       -> w { phase = Chapter AshbellTown 0 }
+    Prologue       -> w { phase = Chapter MapAshbell 0 }
     RecruitHero h  -> asCheckpoint (r { party = nub (party r ++ [h]) }) w { phase = Walk }
     BeforeBoss eid -> begin eid w
     AfterBoss k
-      | k `elem` [1, 2, 3] && sanctumOpen r && AbyssalSanctum `notElem` visited r ->
+      | k `elem` [1, 2, 3] && sanctumOpen r ->
           asCheckpoint r w { phase = Talk SanctumUnlock 0 }
       | otherwise -> asCheckpoint r w { phase = Walk }
     Epilogue       -> w { phase = Credits }
@@ -774,9 +737,15 @@ finishStory story w =
 begin :: Int -> World -> World
 begin eid w =
   let r = route w
-      enc = encounterFor (place r) eid
+      enc = encounterFor r eid
       b = newBattle enc (take 4 (party r)) (formation r) (learned r) (hpBonusFor r) (weaponTier r)
   in w { phase = Fight eid b }
+
+canStandAt :: Place -> Bool -> Int -> Int -> Bool
+canStandAt pl sOpen x y =
+  let checkPt cx cy = isWalkable (tileAt pl sOpen (cx `div` tileSize) (cy `div` tileSize))
+  in checkPt (x - 10) (y - 6) && checkPt (x + 10) (y - 6)
+  && checkPt (x - 10) (y + 4) && checkPt (x + 10) (y + 4)
 
 walk :: Int -> Int -> World -> World
 walk held pressed w
@@ -784,72 +753,60 @@ walk held pressed w
       NpcTalk st -> w { phase = Talk st 0 }
       NpcShop    -> w { phase = Shop 0 }
       NpcInn     -> asCheckpoint r w { phase = Talk InnStory 0 }
-  | has pressed 16 && nearLamp r =
-      asCheckpoint (r { lights = nub (loc : lights r), crowns = crowns r + 30 }) w { phase = Talk (LampStory loc) 0 }
-  | has pressed 16 && nearRelic r =
-      asCheckpoint (r { relics = nub (loc : relics r) }) w { phase = Talk (RelicStory loc) 0 }
+  | has pressed 16, Just rid <- nearRelic r =
+      asCheckpoint (r { relics = nub (rid : relics r), crowns = crowns r + 40 }) w { phase = Talk (RelicStory rid) 0 }
   | Just e <- collision =
       if sBoss e then moved { phase = Talk (BeforeBoss (ident e)) 0 }
       else begin (ident e) moved
-  -- Auto-recruit companions when walking right up to them
-  | loc == AshbellTown && Lize `notElem` party r && nearPoint r (1020, 358) 54 =
+  -- Auto-recruit companions when walking right up to them in towns
+  | loc == MapAshbell && Lize `notElem` party r && nearPoint r (tileCenter 20 15) 48 =
       moved { phase = Talk (RecruitHero Lize) 0 }
-  | loc == MistriaPier && Kain `notElem` party r && nearPoint r (760, 356) 54 =
+  | loc == MapMistria && Kain `notElem` party r && nearPoint r (tileCenter 15 8) 48 =
       moved { phase = Talk (RecruitHero Kain) 0 }
-  | loc == GalvaMarket && Gald `notElem` party r && nearPoint r (780, 358) 54 =
+  | loc == MapGalva && Gald `notElem` party r && nearPoint r (tileCenter 15 9) 48 =
       moved { phase = Talk (RecruitHero Gald) 0 }
-  | loc == GalvaMarket && Vargas `notElem` party r && nearPoint r (1360, 358) 54 =
+  | loc == MapGalva && Vargas `notElem` party r && nearPoint r (tileCenter 23 17) 48 =
       moved { phase = Talk (RecruitHero Vargas) 0 }
-  | loc == SolarisCity && Fiona `notElem` party r && nearPoint r (640, 358) 54 =
+  | loc == MapSolaris && Fiona `notElem` party r && nearPoint r (tileCenter 11 18) 48 =
       moved { phase = Talk (RecruitHero Fiona) 0 }
-  -- East / West Area Transitions or World Map exit
-  | x >= worldWidth - 44 = case eastExit loc of
-      Just nextP -> enterPlace nextP 86 y w
-      Nothing    -> w { phase = WorldMap (currentMapIdx loc) }
-  | x <= 44 = case westExit loc of
-      Just prevP -> enterPlace prevP (worldWidth - 96) y w
-      Nothing    -> w { phase = WorldMap (currentMapIdx loc) }
+  -- Seamless Town Gate <-> Overworld Warp!
+  | Just wp <- nearWarp (route moved) =
+      enterPlace (wpDest wp) (wpDestTX wp) (wpDestTY wp) moved
   | otherwise = moved
   where
     r = route w
     loc = place r
+    sOpen = sanctumOpen r
+    (mw, mh) = mapDims loc
+    maxX = mw * tileSize - 24
+    maxY = mh * tileSize - 16
     axis pos neg = fromEnum (has held pos) - fromEnum (has held neg)
     dx = axis 8 4
     dy = axis 2 1
     isDash = has held 256
     baseSpd = if isDash then 6 else 4
     stride = if dx /= 0 && dy /= 0 then max 3 (baseSpd - 1) else baseSpd
-    x = max 34 (min (worldWidth - 34) (px r + dx * stride))
-    y = max 286 (min 444 (py r + dy * stride))
+    tryX = max 24 (min maxX (px r + dx * stride))
+    tryY = max 24 (min maxY (py r + dy * stride))
+    -- Axis-separated smooth sliding collision against buildings/trees/water!
+    x = if canStandAt loc sOpen tryX (py r) then tryX else px r
+    y = if canStandAt loc sOpen x tryY then tryY else py r
     newFace = if dx == 0 then facing w else dx
-    isMov = dx /= 0 || dy /= 0
-    newTrail = if not isMov then trail w
+    actuallyMoved = x /= px r || y /= py r
+    newTrail = if not actuallyMoved then trail w
                else take 64 ((px r, py r, newFace) : trail w)
     moved = w { route = r { px = x, py = y }
-              , moving = isMov
-              , dashing = isMov && isDash
+              , moving = actuallyMoved
+              , dashing = actuallyMoved && isDash
               , facing = newFace
               , trail = newTrail
               }
-    collision = find (\e -> abs (x - sx e) < 34 && abs (y - sy e) < 24) (symbols r (clock w))
-
-eastExit :: Place -> Maybe Place
-eastExit AshbellTown     = Just AshbellLevee
-eastExit MistriaPier     = Just MistriaHighland
-eastExit GalvaMarket     = Just GalvaGate
-eastExit SolarisCity     = Just SolarisCloister
-eastExit _               = Nothing
-
-westExit :: Place -> Maybe Place
-westExit AshbellLevee    = Just AshbellTown
-westExit MistriaHighland = Just MistriaPier
-westExit GalvaGate       = Just GalvaMarket
-westExit SolarisCloister = Just SolarisCity
-westExit _               = Nothing
+    collision = find (\e -> abs (x - sx e) < 32 && abs (y - sy e) < 28) (symbols r (clock w))
 
 enterPlace :: Place -> Int -> Int -> World -> World
-enterPlace nextP nx ny w =
+enterPlace nextP ntx nty w =
   let r = route w
+      (nx, ny) = tileCenter ntx nty
       firstVisit = nextP `notElem` visited r
       r' = r { place = nextP, px = nx, py = ny, visited = nub (nextP : visited r) }
       nextPhase = if firstVisit then Chapter nextP 0 else Walk
