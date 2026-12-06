@@ -25,7 +25,7 @@ executable ashbell
   other-modules: Paths_ashbell, Screen
   autogen-modules: Paths_ashbell
   build-depends: ashbell, directory, filepath
-  ghc-options: -O2 -optl-mwindows
+  ghc-options: -O2 -optl-mwindows cbits/ashbell_res.o
 
 test-suite journey-tests
   import: settings

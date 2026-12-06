@@ -63,6 +63,7 @@ int game_open(void) {
     SetProcessDPIAware();
     HINSTANCE inst=GetModuleHandleW(NULL);
     WNDCLASSW wc={0}; wc.lpfnWndProc=proc; wc.hInstance=inst;
+    wc.hIcon=LoadIconW(inst,MAKEINTRESOURCEW(1));
     wc.hCursor=LoadCursor(NULL,IDC_ARROW); wc.lpszClassName=L"AshbellRPG";
     wc.hbrBackground=(HBRUSH)GetStockObject(BLACK_BRUSH);
     if(!RegisterClassW(&wc)) return 0;
